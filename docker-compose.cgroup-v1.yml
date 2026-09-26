@@ -1,0 +1,8 @@
+# Legacy isolate uses the cgroup v1 controllers supplied by the Docker host.
+services:
+  server:
+    image: judge0/judge0:1.13.1
+  workers:
+    image: judge0/judge0:1.13.1
+    command: ["./scripts/workers"]
+    cgroup: host

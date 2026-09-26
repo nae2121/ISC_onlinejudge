@@ -131,23 +131,48 @@ Judge0 用 DB と自作アプリ用 DB は分離しています。`backend/db/mi
 - Linux 環境を推奨
 - Judge0 worker を動かすため、Docker の privileged container が使えること
 
-Judge0 1.13.1 は環境によって cgroup v2 と相性が悪いことがあります。採点時に isolate / cgroup のエラーが出る場合は [CGROUP_V1.md](CGROUP_V1.md) を確認してください。
+起動スクリプトが Docker サーバーの cgroup v1 / v2 を判定し、対応する Judge0 / isolate の Compose 設定を選びます。v2 では `judge0/start-workers.sh` がコンテナ専用の cgroup の設定権限を渡します。ホストの設定変更に関するメモは [CGROUP_V1.md](CGROUP_V1.md) を参照してください。
 
 ## クイックスタート
 
 ルートディレクトリで起動します。
 
 ```bash
-docker compose up -d --build
+./scripts/compose.sh up -d --build
 ```
+
+`--cgroup` で明示指定もできます。Docker サーバーのバージョンと一致しない場合は、コンテナを変更せず停止します。`--cgroup` と `--prod` は Compose のサブコマンドより前に指定してください。
+
+```bash
+./scripts/compose.sh --cgroup v1 up -d --build
+./scripts/compose.sh --cgroup v2 up -d --build
+./scripts/compose.sh --prod up -d --build
+```
+
+| 選択 | Judge0 イメージ | 追加設定 |
+| --- | --- | --- |
+| v1 | `judge0/judge0:1.13.1` | `docker-compose.cgroup-v1.yml` |
+| v2 | `mrkushalsm/judge0:cgv2` | `docker-compose.cgroup-v2.yml` |
+
+共通設定は `docker-compose.yml`、本番の追加設定は `docker-compose.prod.yml` です。通常は起動・停止・ログ確認とも `scripts/compose.sh` を使ってください。素の `docker compose` は自動判定しません。直接 Compose を使う場合は、対応する設定ファイルを明示します。
+
+```bash
+# v2 の例（v1 では cgroup-v1.yml を指定）
+docker compose -f docker-compose.yml -f docker-compose.cgroup-v2.yml up -d
+# 本番では up の前に -f docker-compose.prod.yml を追加
+```
+
+切り替え処理と Compose 設定のテストは `python3 -m unittest discover -s scripts/tests -v` で実行できます。Docker Compose と Python 3 が必要です。
+
+このランチャーはリポジトリルートのアプリ全体を対象にします。`judge0/docker-compose.yml` は別の Judge0 単体用構成で、引き続き v2 固定です。
 
 初回は Go image の build、Next.js の `npm install`、Flask container の `pip install` が走るため、少し時間がかかります。
 
 状態確認:
 
 ```bash
-docker compose ps
-docker compose logs -f web backend_api judge_worker server workers demo
+./scripts/compose.sh ps
+./scripts/compose.sh logs -f web backend_api judge_worker server workers demo
 ```
 
 ブラウザで開きます。
@@ -159,13 +184,13 @@ http://localhost:5174
 停止:
 
 ```bash
-docker compose down
+./scripts/compose.sh down
 ```
 
 DB volume も含めて初期化したい場合:
 
 ```bash
-docker compose down -v
+./scripts/compose.sh down -v
 ```
 
 `down -v` は Judge0 DB、アプリ DB、frontend の node_modules volume も消します。初期データからやり直したい時だけ使ってください。
@@ -445,15 +470,15 @@ curl -b cookies.txt http://localhost:8080/api/submissions/1
 ### 全体を Docker Compose で動かす
 
 ```bash
-docker compose up -d --build
-docker compose logs -f web backend_api judge_worker
+./scripts/compose.sh up -d --build
+./scripts/compose.sh logs -f web backend_api judge_worker
 ```
 
 特定サービスだけ再 build:
 
 ```bash
-docker compose up -d --build backend_api judge_worker
-docker compose up -d --build web
+./scripts/compose.sh up -d --build backend_api judge_worker
+./scripts/compose.sh up -d --build web
 ```
 
 ### frontend をホストで動かす
@@ -461,7 +486,7 @@ docker compose up -d --build web
 先に依存サービスを Docker で起動します。
 
 ```bash
-docker compose up -d app_db backend_migrate backend_api judge_worker server workers db redis demo
+./scripts/compose.sh up -d app_db backend_migrate backend_api judge_worker server workers db redis demo
 ```
 
 別 terminal で:
@@ -495,7 +520,7 @@ npm run typecheck
 Go がホストに入っている場合の例です。先に app_db と Judge0 を起動します。
 
 ```bash
-docker compose up -d app_db server workers db redis
+./scripts/compose.sh up -d app_db server workers db redis
 ```
 
 DB migration:
@@ -591,7 +616,7 @@ backend/storage/submissions/YYYY/MM/DD/<submission_id>/
 開発用 compose の `web` は Next.js dev server です。Cloudflare Tunnel などで公開する場合は production server で起動してください。
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+./scripts/compose.sh --prod up -d --build
 ```
 
 公開先は `web` のホスト port です。
@@ -617,17 +642,17 @@ Cloudflare Tunnel などはこの URL に向けます。dev server のまま公�
 ログを確認します。
 
 ```bash
-docker compose logs -f web
+./scripts/compose.sh logs -f web
 ```
 
 依存 package の install や `.next` volume が壊れている場合は、frontend 関連 volume を作り直します。
 
 ```bash
-docker compose down
+./scripts/compose.sh down
 docker volume ls | grep frontend
 ```
 
-必要なら `docker compose down -v` で全 volume を初期化してください。
+必要なら `./scripts/compose.sh down -v` で全 volume を初期化してください。
 
 ### ログインできない
 
@@ -647,7 +672,7 @@ docker volume ls | grep frontend
 worker と Judge0 のログを確認します。
 
 ```bash
-docker compose logs -f judge_worker server workers
+./scripts/compose.sh logs -f judge_worker server workers
 ```
 
 よく見る点:
@@ -660,7 +685,7 @@ docker compose logs -f judge_worker server workers
 DB を直接見る例:
 
 ```bash
-docker compose exec app_db psql -U onlinejudge -d onlinejudge
+./scripts/compose.sh exec app_db psql -U onlinejudge -d onlinejudge
 ```
 
 ```sql
@@ -679,7 +704,11 @@ Failed to create control group /sys/fs/cgroup/memory/box-*/
 No such file or directory @ rb_sysopen - /box/main.cpp
 ```
 
-ホストの cgroup が v2 で、Judge0 1.13.1 の isolate が期待する cgroup v1 と合っていない可能性があります。詳しくは [CGROUP_V1.md](CGROUP_V1.md) を見てください。
+ホストの cgroup が v2 で、旧 Judge0 1.13.1 が起動していないか `./scripts/compose.sh ps` で確認してください。現在の Compose 設定を反映するには `./scripts/compose.sh up -d server workers` を実行します。
+
+`Permission denied` や `Cannot write .../memory.max` が出る場合は、workers の `cgroup: private` と `start-workers.sh` のマウント・起動設定を確認してください。起動スクリプトはコンテナ専用の cgroup のみを設定するため、`cgroup: host` に変更しないでください。
+
+また、使用イメージの Base64 既定値に合わせ、`judge0/judge0.conf` では `DISABLE_IMPLICIT_BASE64_ENCODING=true` を指定しています。これにより既存アプリの平文ソースコード送信が動作します。設定ファイルを変更した場合は `./scripts/compose.sh restart server workers` で反映してください。
 
 ### backend API が 502 になる
 
@@ -691,8 +720,8 @@ Next.js の `/api/*` は `BACKEND_API_URL` に転送します。
 `web` container の環境変数と `backend_api` の healthcheck を確認してください。
 
 ```bash
-docker compose ps backend_api
-docker compose logs -f backend_api
+./scripts/compose.sh ps backend_api
+./scripts/compose.sh logs -f backend_api
 ```
 
 ### Flask playground proxy が 502 になる
@@ -704,7 +733,7 @@ docker compose logs -f backend_api
 - ホストの frontend では `http://127.0.0.1:5000` と `http://127.0.0.1:2359`
 
 ```bash
-docker compose logs -f demo server
+./scripts/compose.sh logs -f demo server
 ```
 
 ## セキュリティ注意点
