@@ -29,7 +29,7 @@ export function Header({ user }: { user: CurrentUser }) {
             href="/submissions"
           >
             <ClipboardList className="h-4 w-4" aria-hidden="true" />
-            <span>公開提出</span>
+            <span>submmission</span>
           </Link>
           <Link
             className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"

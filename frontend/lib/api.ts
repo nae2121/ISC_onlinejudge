@@ -364,9 +364,9 @@ export async function getAdminSubmissions(
   return getSubmissionHistoryPage(`/api/admin/submissions?${params}`);
 }
 
-export async function getSharedSubmissions(limit: number, offset: number): Promise<SubmissionHistoryPage> {
+export async function getSubmissions(limit: number, offset: number): Promise<SubmissionHistoryPage> {
   const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
-  return getSubmissionHistoryPage(`/api/submissions/shared?${params}`);
+  return getSubmissionHistoryPage(`/api/submissions?${params}`);
 }
 
 async function getSubmissionHistoryPage(path: string): Promise<SubmissionHistoryPage> {

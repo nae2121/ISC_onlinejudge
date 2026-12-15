@@ -11,21 +11,21 @@ export function SubmissionDetail({
   id,
   admin = false,
   backHref,
-  sharedPage = 0,
+  listPage = 0,
 }: {
   id: number;
   admin?: boolean;
   backHref?: string;
-  sharedPage?: number;
+  listPage?: number;
 }) {
   const [submission, setSubmission] = useState<SubmissionHistoryDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [request, setRequest] = useState(0);
   const validId = Number.isSafeInteger(id) && id > 0;
-  const fromSharedList = Number.isSafeInteger(sharedPage) && sharedPage > 0;
-  const sharedView = fromSharedList || submission?.sharedView;
-  const sharedBackHref = fromSharedList && sharedPage > 1 ? `/submissions?page=${sharedPage}` : "/submissions";
+  const fromSubmissionList = Number.isSafeInteger(listPage) && listPage > 0;
+  const backToSubmissionList = fromSubmissionList || submission?.sharedView;
+  const submissionListHref = fromSubmissionList && listPage > 1 ? `/submissions?page=${listPage}` : "/submissions";
 
   useEffect(() => {
     if (!validId) return;
@@ -55,10 +55,10 @@ export function SubmissionDetail({
     <main className="mx-auto grid w-full max-w-6xl gap-4 px-4 py-6">
       <Link
         className="inline-flex w-fit items-center gap-2 text-sm font-medium text-teal-700 hover:text-teal-800"
-        href={sharedView ? sharedBackHref : backHref ?? (admin ? "/admin/submissions" : "/profile#submission-history")}
+        href={backToSubmissionList ? submissionListHref : backHref ?? (admin ? "/admin/submissions" : "/profile#submission-history")}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        {sharedView ? "公開提出に戻る" : admin ? "提出管理に戻る" : "提出履歴に戻る"}
+        {backToSubmissionList ? "submmission に戻る" : admin ? "提出管理に戻る" : "提出履歴に戻る"}
       </Link>
 
       <h1 className="text-2xl font-semibold text-zinc-950">
@@ -103,7 +103,7 @@ export function SubmissionDetail({
               </div>
             </div>
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-4">
-              {(admin || sharedView) && <SubmissionStat label="提出者" value={`@${submission.username}`} />}
+              {(admin || backToSubmissionList) && <SubmissionStat label="提出者" value={`@${submission.username}`} />}
               <SubmissionStat label="言語" value={submission.language} />
               <SubmissionStat label="得点" value={`${submission.score} 点`} />
               <SubmissionStat label="最大実行時間" value={submission.status === "WJ" ? "—" : `${submission.maxTimeMs} ms`} />

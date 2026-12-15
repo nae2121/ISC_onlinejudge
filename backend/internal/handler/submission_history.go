@@ -88,7 +88,20 @@ func (s *Server) handleMeSubmissionDetail(w http.ResponseWriter, r *http.Request
 	writeSubmissionHistoryDetail(w, entry, results, err, false)
 }
 
+func (s *Server) handleVisibleSubmissions(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUserFromRequest(r)
+	if !ok || user.ID <= 0 {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	s.writeVisibleSubmissionHistory(w, r, &user.ID)
+}
+
 func (s *Server) handleSharedSubmissions(w http.ResponseWriter, r *http.Request) {
+	s.writeVisibleSubmissionHistory(w, r, nil)
+}
+
+func (s *Server) writeVisibleSubmissionHistory(w http.ResponseWriter, r *http.Request, viewerID *int64) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -96,7 +109,7 @@ func (s *Server) handleSharedSubmissions(w http.ResponseWriter, r *http.Request)
 	}
 	limit := parseQueryInt(r, "limit", 50)
 	offset := parseQueryInt(r, "offset", 0)
-	entries, hasMore, err := s.submissions.ListSharedSubmissionHistory(r.Context(), limit, offset)
+	entries, hasMore, err := s.submissions.ListVisibleSubmissionHistory(r.Context(), viewerID, limit, offset)
 	if err != nil {
 		writeServiceError(w, err)
 		return

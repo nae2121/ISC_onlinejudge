@@ -100,9 +100,9 @@ func (s *SubmissionService) GetSubmissionHistory(ctx context.Context, id, userID
 	return entry, results, err
 }
 
-func (s *SubmissionService) ListSharedSubmissionHistory(ctx context.Context, limit, offset int) ([]repository.SubmissionHistoryEntry, bool, error) {
+func (s *SubmissionService) ListVisibleSubmissionHistory(ctx context.Context, viewerID *int64, limit, offset int) ([]repository.SubmissionHistoryEntry, bool, error) {
 	limit = submissionHistoryLimit(limit)
-	entries, err := s.store.ListSharedSubmissionHistory(ctx, limit+1, max(0, offset))
+	entries, err := s.store.ListVisibleSubmissionHistory(ctx, viewerID, limit+1, max(0, offset))
 	if err != nil {
 		return nil, false, err
 	}

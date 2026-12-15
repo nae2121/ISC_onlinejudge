@@ -59,6 +59,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/problems", s.handleProblems)
 	mux.HandleFunc("/api/problems/", s.handleProblemDetail)
 	mux.HandleFunc("/api/languages", s.handleLanguages)
+	mux.Handle("GET /api/submissions", s.requirePermission(service.PermissionViewPublicSubmissions)(http.HandlerFunc(s.handleVisibleSubmissions)))
 	mux.Handle("/api/submissions", s.requireAuth(http.HandlerFunc(s.handleSubmissions)))
 	mux.Handle("/api/submissions/shared", s.requirePermission(service.PermissionViewPublicSubmissions)(http.HandlerFunc(s.handleSharedSubmissions)))
 	mux.Handle("/api/submissions/shared/", s.requirePermission(service.PermissionViewPublicSubmissions)(http.HandlerFunc(s.handleSharedSubmissionDetail)))
