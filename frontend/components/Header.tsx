@@ -1,7 +1,7 @@
-import { ClipboardList, Gauge, ListChecks, ShieldCheck, UserCircle } from "lucide-react";
+import { ClipboardList, Gauge, ListChecks, ServerCog, ShieldCheck, UserCircle } from "lucide-react";
 import Link from "next/link";
 import type { CurrentUser } from "@/lib/api";
-import { isAdminUser } from "@/lib/api";
+import { canViewJudgeJobs, isAdminUser } from "@/lib/api";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { UserMenu } from "@/components/UserMenu";
 
@@ -45,6 +45,14 @@ export function Header({ user }: { user: CurrentUser }) {
             >
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               <span>Admin</span>
+            </Link>
+          ) : canViewJudgeJobs(user) ? (
+            <Link
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              href="/admin/judge-jobs"
+            >
+              <ServerCog className="h-4 w-4" aria-hidden="true" />
+              <span>ジャッジジョブ管理</span>
             </Link>
           ) : null}
         </nav>

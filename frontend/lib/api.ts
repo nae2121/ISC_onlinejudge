@@ -39,6 +39,10 @@ export function canViewAllSubmissions(user: Pick<CurrentUser, "role">) {
   return user.role === "admin" || user.role === "judge_admin";
 }
 
+export function canViewJudgeJobs(user: Pick<CurrentUser, "role">) {
+  return user.role === "admin" || user.role === "judge_admin";
+}
+
 export function isApprovedUser(
   user: Pick<CurrentUser, "isActive" | "role" | "status"> | null | undefined
 ) {
@@ -143,6 +147,36 @@ export type AdminSubmissionFilters = {
   username?: string;
   problem?: string;
   status?: SubmissionStatus;
+};
+
+export const judgeJobStatuses = ["queued", "running", "completed", "failed"] as const;
+
+export type JudgeJobStatus = (typeof judgeJobStatuses)[number];
+
+export type AdminJudgeJob = {
+  id: number;
+  submissionId: number;
+  status: JudgeJobStatus;
+  submissionStatus: SubmissionStatus;
+  priority: number;
+  attempts: number;
+  lockedBy?: string;
+  lockedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  username: string;
+  problemTitle: string;
+  errorMessage?: string;
+};
+
+export type AdminJudgeJobFilters = {
+  status?: JudgeJobStatus;
+  submissionId?: string;
+};
+
+export type AdminJudgeJobPage = {
+  jobs: AdminJudgeJob[];
+  hasMore: boolean;
 };
 
 export type SubmissionHistoryEntry = Submission & {
@@ -375,6 +409,29 @@ async function getSubmissionHistoryPage(path: string): Promise<SubmissionHistory
     submissions: payload.submissions.map(normalizeSubmissionHistoryEntry),
     hasMore: payload.has_more,
   };
+}
+
+export async function getAdminJudgeJobs(
+  filters: AdminJudgeJobFilters,
+  offset: number,
+  limit: number
+): Promise<AdminJudgeJobPage> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (filters.status) params.set("status", filters.status);
+  if (filters.submissionId) params.set("submission_id", filters.submissionId);
+
+  const payload = await apiRequest<{ jobs: unknown[]; has_more: boolean }>(`/api/admin/judge-jobs?${params}`);
+  return { jobs: payload.jobs.map(normalizeAdminJudgeJob), hasMore: payload.has_more };
+}
+
+export async function getAdminJudgeJob(id: number): Promise<AdminJudgeJob | null> {
+  try {
+    const job = await apiRequest<unknown>(`/api/admin/judge-jobs/${encodeURIComponent(String(id))}`);
+    return normalizeAdminJudgeJob(job);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 export async function getAdminUsers() {
@@ -622,6 +679,28 @@ function normalizeSubmissionHistoryEntry(value: unknown): SubmissionHistoryEntry
     ...normalizeSubmission(value),
     problemPublic: booleanValue(source.problem_public ?? source.problemPublic, false),
     username: stringValue(source.username, ""),
+  };
+}
+
+function normalizeAdminJudgeJob(value: unknown): AdminJudgeJob {
+  const source = objectValue(value);
+  const status = judgeJobStatuses.find((status) => status === source.status);
+  if (!status) throw new Error("ジョブの状態を読み取れませんでした。");
+
+  return {
+    id: numberValue(source.id, 0),
+    submissionId: numberValue(source.submission_id, 0),
+    status,
+    submissionStatus: statusValue(source.submission_status),
+    priority: numberValue(source.priority, 0),
+    attempts: numberValue(source.attempts, 0),
+    lockedBy: optionalString(source.locked_by),
+    lockedAt: optionalString(source.locked_at),
+    createdAt: stringValue(source.created_at, ""),
+    updatedAt: stringValue(source.updated_at, ""),
+    username: stringValue(source.username, ""),
+    problemTitle: stringValue(source.problem_title, ""),
+    errorMessage: optionalString(source.error_message),
   };
 }
 
