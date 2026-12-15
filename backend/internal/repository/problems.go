@@ -85,6 +85,14 @@ WHERE p.id = $1`, id)
 	return scanAdminProblem(row)
 }
 
+func (s *Store) LockAdminProblemByID(ctx context.Context, id int64) (AdminProblem, error) {
+	var lockedID int64
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM problems WHERE id = $1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+		return AdminProblem{}, err
+	}
+	return s.GetAdminProblemByID(ctx, lockedID)
+}
+
 func (s *Store) CreateAdminProblem(ctx context.Context, params AdminProblemParams) (AdminProblem, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `

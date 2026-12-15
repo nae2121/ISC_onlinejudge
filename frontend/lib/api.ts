@@ -179,6 +179,32 @@ export type AdminJudgeJobPage = {
   hasMore: boolean;
 };
 
+export type AuditLogTargetType = "user" | "problem";
+
+export type AdminAuditLog = {
+  id: number;
+  actorUserId?: number;
+  actorUsername?: string;
+  targetType?: AuditLogTargetType;
+  targetId?: number;
+  targetLabel?: string;
+  action: string;
+  oldValue?: string;
+  newValue?: string;
+  createdAt: string;
+};
+
+export type AdminAuditLogFilters = {
+  actor?: string;
+  action?: string;
+  targetType?: AuditLogTargetType;
+};
+
+export type AdminAuditLogPage = {
+  logs: AdminAuditLog[];
+  hasMore: boolean;
+};
+
 export type SubmissionHistoryEntry = Submission & {
   problemPublic: boolean;
   username: string;
@@ -432,6 +458,20 @@ export async function getAdminJudgeJob(id: number): Promise<AdminJudgeJob | null
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+export async function getAdminAuditLogs(
+  filters: AdminAuditLogFilters,
+  offset: number,
+  limit: number
+): Promise<AdminAuditLogPage> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (filters.actor) params.set("actor", filters.actor);
+  if (filters.action) params.set("action", filters.action);
+  if (filters.targetType) params.set("target_type", filters.targetType);
+
+  const payload = await apiRequest<{ logs: unknown[]; has_more: boolean }>(`/api/admin/audit-logs?${params}`);
+  return { logs: payload.logs.map(normalizeAdminAuditLog), hasMore: payload.has_more };
 }
 
 export async function getAdminUsers() {
@@ -701,6 +741,23 @@ function normalizeAdminJudgeJob(value: unknown): AdminJudgeJob {
     username: stringValue(source.username, ""),
     problemTitle: stringValue(source.problem_title, ""),
     errorMessage: optionalString(source.error_message),
+  };
+}
+
+function normalizeAdminAuditLog(value: unknown): AdminAuditLog {
+  const source = objectValue(value);
+  const targetType = source.target_type;
+  return {
+    id: numberValue(source.id, 0),
+    actorUserId: optionalNumber(source.actor_user_id),
+    actorUsername: optionalString(source.actor_username),
+    targetType: targetType === "user" || targetType === "problem" ? targetType : undefined,
+    targetId: optionalNumber(source.target_id),
+    targetLabel: optionalString(source.target_label),
+    action: stringValue(source.action, ""),
+    oldValue: optionalString(source.old_value),
+    newValue: optionalString(source.new_value),
+    createdAt: stringValue(source.created_at, ""),
   };
 }
 

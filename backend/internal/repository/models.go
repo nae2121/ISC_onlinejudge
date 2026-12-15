@@ -237,11 +237,12 @@ type ListUsersParams struct {
 }
 
 type AdminAuditLogParams struct {
-	ActorUserID int64
-	TargetUserID int64
-	Action      string
-	OldValue    sql.NullString
-	NewValue    sql.NullString
+	ActorUserID     int64
+	TargetUserID    int64
+	TargetProblemID int64
+	Action          string
+	OldValue        sql.NullString
+	NewValue        sql.NullString
 }
 
 type CreateSubmissionParams struct {

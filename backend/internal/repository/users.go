@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -121,11 +122,14 @@ RETURNING id, username, display_name, email, password_hash, role, rating, bio,
 }
 
 func (s *Store) UpdateUserPasswordHash(ctx context.Context, userID int64, passwordHash string) error {
-	_, err := s.pool.Exec(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 UPDATE users
 SET password_hash = $2,
     updated_at = now()
 WHERE id = $1`, userID, passwordHash)
+	if err == nil && tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
 	return err
 }
 
@@ -411,15 +415,20 @@ type auditExecutor interface {
 
 func insertAdminAuditLog(ctx context.Context, tx auditExecutor, params AdminAuditLogParams) error {
 	_, err := tx.Exec(ctx, `
-INSERT INTO admin_audit_logs (actor_user_id, target_user_id, action, old_value, new_value)
-VALUES ($1, $2, $3, $4, $5)`,
+INSERT INTO admin_audit_logs (actor_user_id, target_user_id, target_problem_id, action, old_value, new_value)
+VALUES ($1, NULLIF($2::bigint, 0), NULLIF($3::bigint, 0), $4, $5, $6)`,
 		params.ActorUserID,
 		params.TargetUserID,
+		params.TargetProblemID,
 		params.Action,
 		nullStringValue(params.OldValue),
 		nullStringValue(params.NewValue),
 	)
 	return err
+}
+
+func (s *Store) InsertAdminAuditLog(ctx context.Context, params AdminAuditLogParams) error {
+	return insertAdminAuditLog(ctx, s.pool, params)
 }
 
 type userScanner interface {

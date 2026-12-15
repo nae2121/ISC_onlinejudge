@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -89,100 +90,106 @@ func (s *ProblemService) CreateAdmin(ctx context.Context, actorUserID int64, inp
 	params.Status = repository.ProblemStatusDraft
 	params.IsPublic = params.Status == repository.ProblemStatusPublic
 	params.CreatedByUserID = sql.NullInt64{Int64: actorUserID, Valid: true}
-	problem, err := s.store.CreateAdminProblem(ctx, params)
-	if err != nil {
-		return repository.AdminProblem{}, err
-	}
-	if input.TestCases != nil {
-		if err := s.replaceAdminTestCases(ctx, problem.ID, input.TestCases); err != nil {
-			return repository.AdminProblem{}, err
+	return s.auditAdminProblem(ctx, actorUserID, "problem.create", func(tx *repository.Store, change *adminProblemChange) error {
+		problem, err := tx.CreateAdminProblem(ctx, params)
+		if err != nil {
+			return err
 		}
-	}
-	return s.store.GetAdminProblemByID(ctx, problem.ID)
+		change.after, err = s.saveAdminTestCases(ctx, tx, problem, input.TestCases, change)
+		return err
+	})
 }
 
-func (s *ProblemService) UpdateAdmin(ctx context.Context, id int64, input AdminProblemInput) (repository.AdminProblem, error) {
-	current, err := s.store.GetAdminProblemByID(ctx, id)
-	if err != nil {
-		return repository.AdminProblem{}, err
-	}
-
-	params, err := adminProblemParams(input, current.Status)
-	if err != nil {
-		return repository.AdminProblem{}, err
-	}
-	if input.TestCases != nil {
-		if err := validateAdminTestCaseInputs(input.TestCases); err != nil {
-			return repository.AdminProblem{}, err
+func (s *ProblemService) UpdateAdmin(ctx context.Context, actorUserID, id int64, input AdminProblemInput) (repository.AdminProblem, error) {
+	return s.auditAdminProblem(ctx, actorUserID, "problem.update", func(tx *repository.Store, change *adminProblemChange) error {
+		current, err := tx.LockAdminProblemByID(ctx, id)
+		if err != nil {
+			return err
 		}
-	}
-	if input.IsPublic {
-		hasPublicCases := current.SampleCaseCount > 0
+		change.before = current
+		params, err := adminProblemParams(input, current.Status)
+		if err != nil {
+			return err
+		}
 		if input.TestCases != nil {
-			hasPublicCases = hasPublicTestCase(input.TestCases)
+			if err := validateAdminTestCaseInputs(input.TestCases); err != nil {
+				return err
+			}
 		}
-		if !hasPublicCases {
-			return repository.AdminProblem{}, invalidInput("公開するには公開テストケースが1つ以上必要です")
-		}
-		params.Status = repository.ProblemStatusPublic
-	} else {
-		switch current.Status {
-		case repository.ProblemStatusDraft, repository.ProblemStatusArchived:
-			params.Status = current.Status
-		default:
+		if input.IsPublic {
+			hasPublicCases := current.SampleCaseCount > 0
+			if input.TestCases != nil {
+				hasPublicCases = hasPublicTestCase(input.TestCases)
+			}
+			if !hasPublicCases {
+				return invalidInput("公開するには公開テストケースが1つ以上必要です")
+			}
+			params.Status = repository.ProblemStatusPublic
+		} else if current.Status != repository.ProblemStatusDraft && current.Status != repository.ProblemStatusArchived {
 			params.Status = repository.ProblemStatusPrivate
 		}
-	}
-	params.IsPublic = params.Status == repository.ProblemStatusPublic
-	problem, err := s.store.UpdateAdminProblem(ctx, id, params)
-	if err != nil {
-		return repository.AdminProblem{}, err
-	}
-	if input.TestCases != nil {
-		if err := s.replaceAdminTestCases(ctx, problem.ID, input.TestCases); err != nil {
-			return repository.AdminProblem{}, err
+		params.IsPublic = params.Status == repository.ProblemStatusPublic
+		problem, err := tx.UpdateAdminProblem(ctx, id, params)
+		if err != nil {
+			return err
 		}
-	}
-	return s.store.GetAdminProblemByID(ctx, problem.ID)
+		change.after, err = s.saveAdminTestCases(ctx, tx, problem, input.TestCases, change)
+		return err
+	})
 }
 
-func (s *ProblemService) PublishAdmin(ctx context.Context, id int64) (repository.AdminProblem, error) {
-	problem, err := s.store.GetAdminProblemByID(ctx, id)
-	if err != nil {
-		return repository.AdminProblem{}, err
-	}
-	if err := validatePublishable(problem); err != nil {
-		return repository.AdminProblem{}, err
-	}
-	return s.store.UpdateAdminProblemStatus(ctx, id, repository.ProblemStatusPublic, true)
+func (s *ProblemService) PublishAdmin(ctx context.Context, actorUserID, id int64) (repository.AdminProblem, error) {
+	return s.updateAdminProblemStatus(ctx, actorUserID, id, "problem.publish", repository.ProblemStatusPublic)
 }
 
-func (s *ProblemService) UnpublishAdmin(ctx context.Context, id int64) (repository.AdminProblem, error) {
-	return s.store.UpdateAdminProblemStatus(ctx, id, repository.ProblemStatusPrivate, false)
+func (s *ProblemService) UnpublishAdmin(ctx context.Context, actorUserID, id int64) (repository.AdminProblem, error) {
+	return s.updateAdminProblemStatus(ctx, actorUserID, id, "problem.unpublish", repository.ProblemStatusPrivate)
 }
 
-func (s *ProblemService) ArchiveAdmin(ctx context.Context, id int64) (repository.AdminProblem, error) {
-	return s.store.UpdateAdminProblemStatus(ctx, id, repository.ProblemStatusArchived, false)
+func (s *ProblemService) ArchiveAdmin(ctx context.Context, actorUserID, id int64) (repository.AdminProblem, error) {
+	return s.updateAdminProblemStatus(ctx, actorUserID, id, "problem.archive", repository.ProblemStatusArchived)
+}
+
+func (s *ProblemService) updateAdminProblemStatus(ctx context.Context, actorUserID, id int64, action, status string) (repository.AdminProblem, error) {
+	return s.auditAdminProblem(ctx, actorUserID, action, func(tx *repository.Store, change *adminProblemChange) error {
+		current, err := tx.LockAdminProblemByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		change.before = current
+		isPublic := status == repository.ProblemStatusPublic
+		if isPublic {
+			if err := validatePublishable(current); err != nil {
+				return err
+			}
+		}
+		change.after, err = tx.UpdateAdminProblemStatus(ctx, id, status, isPublic)
+		return err
+	})
 }
 
 func (s *ProblemService) CopyAdmin(ctx context.Context, actorUserID, id int64) (repository.AdminProblem, error) {
-	problem, err := s.store.GetAdminProblemByID(ctx, id)
-	if err != nil {
-		return repository.AdminProblem{}, err
-	}
-	suffix := time.Now().UTC().Format("20060102150405")
-	title := strings.TrimSpace(problem.Title)
-	if title == "" {
-		title = "Untitled Problem"
-	}
-	return s.store.CopyAdminProblem(
-		ctx,
-		id,
-		actorUserID,
-		fmt.Sprintf("%s Copy", title),
-		fmt.Sprintf("%s-copy-%s", problem.Slug, suffix),
-		fmt.Sprintf("%s-copy", problem.ProblemCode),
-	)
+	return s.auditAdminProblem(ctx, actorUserID, "problem.copy", func(tx *repository.Store, change *adminProblemChange) error {
+		problem, err := tx.LockAdminProblemByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		change.before = problem
+		suffix := time.Now().UTC().Format("20060102150405")
+		title := strings.TrimSpace(problem.Title)
+		if title == "" {
+			title = "Untitled Problem"
+		}
+		change.after, err = tx.CopyAdminProblem(
+			ctx,
+			id,
+			actorUserID,
+			fmt.Sprintf("%s Copy", title),
+			fmt.Sprintf("%s-copy-%s", problem.Slug, suffix),
+			fmt.Sprintf("%s-copy", problem.ProblemCode),
+		)
+		return err
+	})
 }
 
 func (s *ProblemService) ListAdminTestCases(ctx context.Context, problemID int64) ([]AdminProblemTestCase, error) {
@@ -285,11 +292,15 @@ func adminProblemParams(input AdminProblemInput, fallbackStatus string) (reposit
 	}, nil
 }
 
-func (s *ProblemService) replaceAdminTestCases(ctx context.Context, problemID int64, input []AdminProblemTestCaseInput) error {
-	if err := validateAdminTestCaseInputs(input); err != nil {
-		return err
+func (s *ProblemService) saveAdminTestCases(ctx context.Context, tx *repository.Store, problem repository.AdminProblem, input []AdminProblemTestCaseInput, change *adminProblemChange) (repository.AdminProblem, error) {
+	if input == nil {
+		return problem, nil
 	}
 
+	var version [16]byte
+	if _, err := rand.Read(version[:]); err != nil {
+		return repository.AdminProblem{}, err
+	}
 	cases := make([]repository.AdminTestCaseParams, 0, len(input))
 	publicIndex := 0
 	hiddenIndex := 0
@@ -307,15 +318,18 @@ func (s *ProblemService) replaceAdminTestCases(ctx context.Context, problemID in
 		if tc.IsSample {
 			group = "samples"
 		}
-		fileName := cleanStorageFileName(name, index+1)
-		inputPath := fmt.Sprintf("problems/%d/%s/%s.in", problemID, group, fileName)
-		outputPath := fmt.Sprintf("problems/%d/%s/%s.out", problemID, group, fileName)
+		baseName := cleanStorageFileName(name, index+1)
+		fileName := fmt.Sprintf("%s-%02d-%x", baseName[:min(len(baseName), 190)], index+1, version)
+		inputPath := fmt.Sprintf("problems/%d/%s/%s.in", problem.ID, group, fileName)
+		outputPath := fmt.Sprintf("problems/%d/%s/%s.out", problem.ID, group, fileName)
 
+		change.files = append(change.files, inputPath)
 		if err := s.storage.Write(ctx, inputPath, []byte(tc.Input)); err != nil {
-			return err
+			return repository.AdminProblem{}, err
 		}
+		change.files = append(change.files, outputPath)
 		if err := s.storage.Write(ctx, outputPath, []byte(tc.Output)); err != nil {
-			return err
+			return repository.AdminProblem{}, err
 		}
 
 		cases = append(cases, repository.AdminTestCaseParams{
@@ -330,7 +344,10 @@ func (s *ProblemService) replaceAdminTestCases(ctx context.Context, problemID in
 		})
 	}
 
-	return s.store.ReplaceProblemTestCases(ctx, problemID, cases)
+	if err := tx.ReplaceProblemTestCases(ctx, problem.ID, cases); err != nil {
+		return repository.AdminProblem{}, err
+	}
+	return tx.GetAdminProblemByID(ctx, problem.ID)
 }
 
 func validatePublishable(problem repository.AdminProblem) error {

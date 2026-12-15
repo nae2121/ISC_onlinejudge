@@ -96,7 +96,7 @@ func (s *Server) handleAdminProblemDetail(w http.ResponseWriter, r *http.Request
 				writeError(w, http.StatusBadRequest, "invalid json")
 				return
 			}
-			problem, err := s.problems.UpdateAdmin(r.Context(), id, req.toInput())
+			problem, err := s.problems.UpdateAdmin(r.Context(), user.ID, id, req.toInput())
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "problem not found")
 				return
@@ -125,11 +125,11 @@ func (s *Server) handleAdminProblemDetail(w http.ResponseWriter, r *http.Request
 	var problem repository.AdminProblem
 	switch parts[1] {
 	case "publish":
-		problem, err = s.problems.PublishAdmin(r.Context(), id)
+		problem, err = s.problems.PublishAdmin(r.Context(), user.ID, id)
 	case "unpublish":
-		problem, err = s.problems.UnpublishAdmin(r.Context(), id)
+		problem, err = s.problems.UnpublishAdmin(r.Context(), user.ID, id)
 	case "archive":
-		problem, err = s.problems.ArchiveAdmin(r.Context(), id)
+		problem, err = s.problems.ArchiveAdmin(r.Context(), user.ID, id)
 	case "copy":
 		problem, err = s.problems.CopyAdmin(r.Context(), user.ID, id)
 	default:

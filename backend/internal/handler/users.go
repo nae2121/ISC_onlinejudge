@@ -131,7 +131,7 @@ func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
-		if err := s.users.AdminUpdatePassword(r.Context(), id, req.Password); err != nil {
+		if err := s.users.AdminUpdatePassword(r.Context(), actor.ID, id, req.Password); err != nil {
 			writeServiceError(w, err)
 			return
 		}
