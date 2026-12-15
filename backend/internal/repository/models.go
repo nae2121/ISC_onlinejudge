@@ -37,19 +37,20 @@ const (
 )
 
 type User struct {
-	ID              int64
-	Username        string
-	DisplayName     string
-	Email           string
-	PasswordHash    string
-	Role            string
-	Rating          int
-	Bio             string
-	IconURL         sql.NullString
-	IsActive        bool
-	EmailVerifiedAt sql.NullTime
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID               int64
+	Username         string
+	DisplayName      string
+	Email            string
+	PasswordHash     string
+	Role             string
+	Rating           int
+	Bio              string
+	IconURL          sql.NullString
+	IsActive         bool
+	EmailVerifiedAt  sql.NullTime
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	ShareSubmissions bool
 }
 
 type UserStats struct {
@@ -186,10 +187,11 @@ type CreateUserParams struct {
 }
 
 type UpdateUserProfileParams struct {
-	UserID      int64
-	DisplayName string
-	Bio         string
-	IconURL     sql.NullString
+	UserID           int64
+	DisplayName      *string
+	Bio              *string
+	IconURL          *string
+	ShareSubmissions *bool
 }
 
 type AdminProblemParams struct {

@@ -45,10 +45,14 @@ export async function proxyBackend({ path, request }: ProxyOptions) {
 
   const responseHeaders = new Headers();
   const upstreamContentType = upstream.headers.get("content-type");
+  const upstreamCacheControl = upstream.headers.get("cache-control");
   const setCookies = getSetCookies(upstream.headers);
 
   if (upstreamContentType) {
     responseHeaders.set("content-type", upstreamContentType);
+  }
+  if (upstreamCacheControl) {
+    responseHeaders.set("cache-control", upstreamCacheControl);
   }
   setCookies.forEach((value) => responseHeaders.append("set-cookie", value));
 

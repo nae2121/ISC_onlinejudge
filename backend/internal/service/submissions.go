@@ -12,7 +12,7 @@ import (
 var ErrProblemReferenceRequired = errors.New("problem_id or problem_slug is required")
 
 type SubmissionService struct {
-	store          *repository.Store
+	store           *repository.Store
 	defaultPriority int
 }
 
@@ -85,4 +85,52 @@ func (s *SubmissionService) Get(ctx context.Context, id int64) (SubmissionWithRe
 		return SubmissionWithResults{}, err
 	}
 	return SubmissionWithResults{Submission: submission, Results: results}, nil
+}
+
+func (s *SubmissionService) ListUserSubmissionHistory(ctx context.Context, userID int64, limit, offset int) ([]repository.SubmissionHistoryEntry, error) {
+	return s.store.ListUserSubmissionHistory(ctx, userID, submissionHistoryLimit(limit), max(0, offset))
+}
+
+func (s *SubmissionService) GetSubmissionHistory(ctx context.Context, id, userID int64) (repository.SubmissionHistoryEntry, []repository.SubmissionResult, error) {
+	entry, err := s.store.GetSubmissionHistory(ctx, id, userID)
+	if err != nil {
+		return repository.SubmissionHistoryEntry{}, nil, err
+	}
+	results, err := s.submissionHistoryResults(ctx, entry)
+	return entry, results, err
+}
+
+func (s *SubmissionService) ListSharedSubmissionHistory(ctx context.Context, limit, offset int) ([]repository.SubmissionHistoryEntry, bool, error) {
+	limit = submissionHistoryLimit(limit)
+	entries, err := s.store.ListSharedSubmissionHistory(ctx, limit+1, max(0, offset))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(entries) > limit {
+		return entries[:limit], true, nil
+	}
+	return entries, false, nil
+}
+
+func (s *SubmissionService) GetSharedSubmissionHistory(ctx context.Context, id int64) (repository.SubmissionHistoryEntry, []repository.SubmissionResult, error) {
+	entry, err := s.store.GetSharedSubmissionHistory(ctx, id)
+	if err != nil {
+		return repository.SubmissionHistoryEntry{}, nil, err
+	}
+	results, err := s.submissionHistoryResults(ctx, entry)
+	return entry, results, err
+}
+
+func (s *SubmissionService) submissionHistoryResults(ctx context.Context, entry repository.SubmissionHistoryEntry) ([]repository.SubmissionResult, error) {
+	if entry.Status == repository.SubmissionWaitingJudge {
+		return nil, nil
+	}
+	return s.store.ListSubmissionResults(ctx, entry.ID)
+}
+
+func submissionHistoryLimit(limit int) int {
+	if limit <= 0 || limit > 100 {
+		return 50
+	}
+	return limit
 }

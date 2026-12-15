@@ -12,7 +12,7 @@ func (s *Store) CreateUser(ctx context.Context, params CreateUserParams) (User, 
 INSERT INTO users (username, display_name, email, password_hash, role, is_active)
 VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id, username, display_name, email, password_hash, role, rating, bio,
-          icon_url, is_active, email_verified_at, created_at, updated_at`,
+          icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions`,
 		params.Username,
 		params.DisplayName,
 		params.Email,
@@ -26,7 +26,7 @@ RETURNING id, username, display_name, email, password_hash, role, rating, bio,
 func (s *Store) GetUserByID(ctx context.Context, id int64) (User, error) {
 	row := s.pool.QueryRow(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 WHERE id = $1`, id)
 	return scanUser(row)
@@ -35,7 +35,7 @@ WHERE id = $1`, id)
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
 	row := s.pool.QueryRow(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 WHERE lower(username) = lower($1)`, username)
 	return scanUser(row)
@@ -44,7 +44,7 @@ WHERE lower(username) = lower($1)`, username)
 func (s *Store) GetUserByLogin(ctx context.Context, identity string) (User, error) {
 	row := s.pool.QueryRow(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 WHERE lower(username) = lower($1) OR lower(email) = lower($1)
 ORDER BY id ASC
@@ -77,7 +77,7 @@ SELECT
 func (s *Store) ListUsers(ctx context.Context, params ListUsersParams) ([]User, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 ORDER BY id ASC
 LIMIT $1 OFFSET $2`,
@@ -103,17 +103,19 @@ LIMIT $1 OFFSET $2`,
 func (s *Store) UpdateUserProfile(ctx context.Context, params UpdateUserProfileParams) (User, error) {
 	row := s.pool.QueryRow(ctx, `
 UPDATE users
-SET display_name = $2,
-    bio = $3,
-    icon_url = $4,
+SET display_name = COALESCE($2, display_name),
+    bio = COALESCE($3, bio),
+    icon_url = CASE WHEN $4::text IS NULL THEN icon_url ELSE NULLIF($4, '') END,
+    share_submissions = COALESCE($5, share_submissions),
     updated_at = now()
-WHERE id = $1
+WHERE id = $1 AND is_active = true
 RETURNING id, username, display_name, email, password_hash, role, rating, bio,
-          icon_url, is_active, email_verified_at, created_at, updated_at`,
+          icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions`,
 		params.UserID,
 		params.DisplayName,
 		params.Bio,
-		nullStringValue(params.IconURL),
+		params.IconURL,
+		params.ShareSubmissions,
 	)
 	return scanUser(row)
 }
@@ -136,7 +138,7 @@ func (s *Store) UpdateUserRoleWithAudit(ctx context.Context, actorUserID, target
 
 	current, err := scanUser(tx.QueryRow(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 WHERE id = $1
 FOR UPDATE`, targetUserID))
@@ -150,7 +152,7 @@ SET role = $2,
     updated_at = now()
 WHERE id = $1
 RETURNING id, username, display_name, email, password_hash, role, rating, bio,
-          icon_url, is_active, email_verified_at, created_at, updated_at`,
+          icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions`,
 		targetUserID,
 		role,
 	))
@@ -183,7 +185,7 @@ func (s *Store) UpdateUserActiveWithAudit(ctx context.Context, actorUserID, targ
 
 	current, err := scanUser(tx.QueryRow(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 WHERE id = $1
 FOR UPDATE`, targetUserID))
@@ -197,7 +199,7 @@ SET is_active = $2,
     updated_at = now()
 WHERE id = $1
 RETURNING id, username, display_name, email, password_hash, role, rating, bio,
-          icon_url, is_active, email_verified_at, created_at, updated_at`,
+          icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions`,
 		targetUserID,
 		isActive,
 	))
@@ -239,7 +241,7 @@ func (s *Store) SoftDeleteUserWithAudit(ctx context.Context, actorUserID, target
 
 	current, err := scanUser(tx.QueryRow(ctx, `
 SELECT id, username, display_name, email, password_hash, role, rating, bio,
-       icon_url, is_active, email_verified_at, created_at, updated_at
+       icon_url, is_active, email_verified_at, created_at, updated_at, share_submissions
 FROM users
 WHERE id = $1
 FOR UPDATE`, targetUserID))
@@ -293,7 +295,7 @@ func (s *Store) GetUserBySessionTokenHash(ctx context.Context, tokenHash string)
 SELECT
   u.id, u.username, u.display_name, u.email, u.password_hash, u.role,
   u.rating, u.bio, u.icon_url, u.is_active, u.email_verified_at,
-  u.created_at, u.updated_at,
+  u.created_at, u.updated_at, u.share_submissions,
   s.id, s.user_id, s.session_token_hash, s.user_agent, s.ip_address,
   s.expires_at, s.created_at, s.revoked_at
 FROM sessions s
@@ -319,6 +321,7 @@ WHERE s.session_token_hash = $1
 		&user.EmailVerifiedAt,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&user.ShareSubmissions,
 		&session.ID,
 		&session.UserID,
 		&session.SessionTokenHash,
@@ -439,6 +442,7 @@ func scanUser(row userScanner) (User, error) {
 		&user.EmailVerifiedAt,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&user.ShareSubmissions,
 	)
 	return user, err
 }
