@@ -44,11 +44,11 @@ WHERE s.id = $1 AND ($2::bigint = 0 OR s.user_id = $2)`, id, userID)
 	return scanSubmissionHistory(row, true)
 }
 
-func (s *Store) ListSharedSubmissionHistory(ctx context.Context, limit, offset int) ([]SubmissionHistoryEntry, error) {
+func (s *Store) ListVisibleSubmissionHistory(ctx context.Context, viewerID *int64, limit, offset int) ([]SubmissionHistoryEntry, error) {
 	return collectSubmissionHistory(s.pool.Query(ctx, `SELECT `+submissionHistoryColumns+submissionHistoryJoins+`
-WHERE `+sharedSubmissionFilter+`
+WHERE s.user_id = $1 OR (`+sharedSubmissionFilter+`)
 ORDER BY s.submitted_at DESC, s.id DESC
-LIMIT $1 OFFSET $2`, limit, offset))
+LIMIT $2 OFFSET $3`, viewerID, limit, offset))
 }
 
 func collectSubmissionHistory(rows pgx.Rows, err error) ([]SubmissionHistoryEntry, error) {

@@ -21,9 +21,9 @@ function SubmissionContent() {
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
   const page = Number(params.get("page"));
-  const sharedPage = Number(params.get("sharedPage"));
+  const listPage = Number(params.get("listPage") ?? params.get("sharedPage"));
   const backHref = Number.isSafeInteger(page) && page > 1 ? `/profile?page=${page}#submission-history` : undefined;
   const submissionId = /^[1-9]\d*$/.test(id) ? Number(id) : 0;
 
-  return <SubmissionDetail id={submissionId} backHref={backHref} sharedPage={sharedPage} key={id} />;
+  return <SubmissionDetail id={submissionId} backHref={backHref} listPage={listPage} key={id} />;
 }
