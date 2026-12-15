@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 
@@ -17,9 +16,10 @@ type UserService struct {
 }
 
 type UpdateProfileInput struct {
-	DisplayName *string
-	Bio         *string
-	IconURL     *string
+	DisplayName      *string
+	Bio              *string
+	IconURL          *string
+	ShareSubmissions *bool
 }
 
 func NewUserService(store *repository.Store) *UserService {
@@ -64,34 +64,33 @@ func (s *UserService) UpdateProfile(ctx context.Context, userID int64, input Upd
 		return repository.User{}, ErrInactiveUser
 	}
 
-	displayName := current.DisplayName
+	params := repository.UpdateUserProfileParams{UserID: userID, ShareSubmissions: input.ShareSubmissions}
 	if input.DisplayName != nil {
-		displayName = strings.TrimSpace(*input.DisplayName)
+		displayName := strings.TrimSpace(*input.DisplayName)
 		if displayName == "" {
 			displayName = current.Username
 		}
+		if len(displayName) > 80 {
+			return repository.User{}, ErrInvalidInput
+		}
+		params.DisplayName = &displayName
 	}
-	bio := current.Bio
 	if input.Bio != nil {
-		bio = strings.TrimSpace(*input.Bio)
-	}
-	iconURL := ""
-	if current.IconURL.Valid {
-		iconURL = current.IconURL.String
+		bio := strings.TrimSpace(*input.Bio)
+		if len(bio) > 2000 {
+			return repository.User{}, ErrInvalidInput
+		}
+		params.Bio = &bio
 	}
 	if input.IconURL != nil {
-		iconURL = strings.TrimSpace(*input.IconURL)
-	}
-	if len(displayName) > 80 || len(bio) > 2000 || len(iconURL) > 2048 {
-		return repository.User{}, ErrInvalidInput
+		iconURL := strings.TrimSpace(*input.IconURL)
+		if len(iconURL) > 2048 {
+			return repository.User{}, ErrInvalidInput
+		}
+		params.IconURL = &iconURL
 	}
 
-	return s.store.UpdateUserProfile(ctx, repository.UpdateUserProfileParams{
-		UserID:      userID,
-		DisplayName: displayName,
-		Bio:         bio,
-		IconURL:     sql.NullString{String: iconURL, Valid: iconURL != ""},
-	})
+	return s.store.UpdateUserProfile(ctx, params)
 }
 
 func (s *UserService) UpdatePassword(ctx context.Context, userID int64, currentPassword, newPassword string) error {

@@ -26,11 +26,10 @@ function DashboardContent({ user }: { user: CurrentUser }) {
 
   useEffect(() => {
     getProblems().then(setProblems).catch(() => setProblems([]));
-    getMySubmissions().then(setSubmissions).catch(() => setSubmissions([]));
+    getMySubmissions(4).then(setSubmissions).catch(() => setSubmissions([]));
   }, []);
 
   const nextProblems = problems.slice(0, 3);
-  const recentSubmissions = submissions.slice(0, 4);
 
   return (
     <main className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-6">
@@ -99,15 +98,15 @@ function DashboardContent({ user }: { user: CurrentUser }) {
         <div className="rounded-md border border-zinc-200 bg-white p-4 shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold text-zinc-950">最近の提出</h2>
-            <Link className="text-sm font-medium text-teal-700 hover:text-teal-800" href="/profile">
-              詳細
+            <Link className="text-sm font-medium text-teal-700 hover:text-teal-800" href="/profile#submission-history">
+              提出履歴を見る
             </Link>
           </div>
           <div className="divide-y divide-zinc-100">
-            {recentSubmissions.map((submission) => (
+            {submissions.map((submission) => (
               <Link
                 className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-3 text-sm"
-                href={`/problems/${submission.problemSlug}`}
+                href={`/submissions/${submission.id}`}
                 key={submission.id}
               >
                 <span className="min-w-0 truncate font-medium">{submission.problemTitle}</span>

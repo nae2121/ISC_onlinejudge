@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, Clock, Cpu, HardDrive, Info } from "lucide-react";
+import Link from "next/link";
 import type { JudgeStatus, RunResult, SubmitResult } from "@/types/submission";
 import { StatusBadge } from "@/components/problem/StatusBadge";
 
@@ -82,7 +83,11 @@ export function ResultView({ isRunning, runResult, submitResult }: ResultViewPro
             ) : (
               <Info className="h-4 w-4 text-zinc-500 dark:text-[#8b949e]" aria-hidden="true" />
             )}
-            <span>提出 #{submitResult.submissionId}</span>
+            {submitResult.submissionId > 0 ? (
+              <Link className="hover:underline" href={`/submissions/${submitResult.submissionId}`}>
+                提出 #{submitResult.submissionId}
+              </Link>
+            ) : <span>提出</span>}
             <StatusBadge status={submitResult.status} />
           </div>
           <p className="mt-2 text-xs text-zinc-500 dark:text-[#8b949e]">

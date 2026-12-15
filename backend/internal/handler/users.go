@@ -243,6 +243,7 @@ func toCurrentUserResponse(user repository.User, stats repository.UserStats) cur
 		SolvedCount:      stats.SolvedCount,
 		Points:           stats.Points,
 		SubmissionsCount: stats.SubmissionsCount,
+		ShareSubmissions: user.ShareSubmissions,
 		Bio:              user.Bio,
 		IconURL:          nullString(user.IconURL),
 		IsActive:         user.IsActive,
@@ -299,6 +300,7 @@ type currentUserResponse struct {
 	SolvedCount      int        `json:"solved_count"`
 	Points           int        `json:"points"`
 	SubmissionsCount int        `json:"submissions_count"`
+	ShareSubmissions bool       `json:"share_submissions"`
 	Bio              string     `json:"bio"`
 	IconURL          string     `json:"icon_url,omitempty"`
 	IsActive         bool       `json:"is_active"`

@@ -125,6 +125,7 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	user, ok := currentUserFromRequest(r)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "authentication required")
@@ -152,9 +153,10 @@ func (s *Server) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, err := s.users.UpdateProfile(r.Context(), user.ID, service.UpdateProfileInput{
-		DisplayName: req.DisplayName,
-		Bio:         req.Bio,
-		IconURL:     req.IconURL,
+		DisplayName:      req.DisplayName,
+		Bio:              req.Bio,
+		IconURL:          req.IconURL,
+		ShareSubmissions: req.ShareSubmissions,
 	})
 	if err != nil {
 		writeServiceError(w, err)
@@ -166,31 +168,6 @@ func (s *Server) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, userResponse)
-}
-
-func (s *Server) handleMeSubmissions(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	user, ok := currentUserFromRequest(r)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-
-	limit := parseQueryInt(r, "limit", 50)
-	submissions, err := s.users.ListSubmissionsByUsername(r.Context(), user.Username, limit)
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-
-	resp := make([]submissionResponse, 0, len(submissions))
-	for _, submission := range submissions {
-		resp = append(resp, toSubmissionResponse(submission, nil))
-	}
-	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleMePassword(w http.ResponseWriter, r *http.Request) {
@@ -285,9 +262,10 @@ type loginRequest struct {
 }
 
 type updateProfileRequest struct {
-	DisplayName *string `json:"display_name"`
-	Bio         *string `json:"bio"`
-	IconURL     *string `json:"icon_url"`
+	DisplayName      *string `json:"display_name"`
+	Bio              *string `json:"bio"`
+	IconURL          *string `json:"icon_url"`
+	ShareSubmissions *bool   `json:"share_submissions"`
 }
 
 type updatePasswordRequest struct {

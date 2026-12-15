@@ -39,7 +39,7 @@ const adminCards: AdminCard[] = [
     label: "ユーザー管理",
   },
   {
-    description: "提出結果、採点状況、エラーの確認",
+    description: "提出コード、採点結果、エラーの確認",
     href: "/admin/submissions",
     icon: ClipboardList,
     label: "提出一覧",

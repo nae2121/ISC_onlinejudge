@@ -12,6 +12,7 @@ export type CurrentUser = {
   solvedCount: number;
   points: number;
   submissionsCount: number;
+  shareSubmissions: boolean;
 };
 
 export type AdminUserStatus = "pending" | "active" | "suspended";
@@ -32,6 +33,10 @@ export type AdminUser = {
 
 export function isAdminUser(user: Pick<CurrentUser, "role"> | null | undefined) {
   return user?.role === "admin";
+}
+
+export function canViewAllSubmissions(user: Pick<CurrentUser, "role">) {
+  return user.role === "admin" || user.role === "judge_admin";
 }
 
 export function isApprovedUser(
@@ -127,6 +132,36 @@ export type Submission = {
   maxMemoryKb: number;
   submittedAt: string;
   errorMessage?: string;
+};
+
+export type SubmissionHistoryPage = {
+  submissions: SubmissionHistoryEntry[];
+  hasMore: boolean;
+};
+
+export type AdminSubmissionFilters = {
+  username?: string;
+  problem?: string;
+  status?: SubmissionStatus;
+};
+
+export type SubmissionHistoryEntry = Submission & {
+  problemPublic: boolean;
+  username: string;
+};
+
+export type SubmissionHistoryDetail = SubmissionHistoryEntry & {
+  judgedAt?: string;
+  sharedView: boolean;
+  sourceCode: string;
+  results: {
+    id: number;
+    testCaseId?: number;
+    status: SubmissionStatus;
+    timeMs: number;
+    memoryKb: number;
+    errorMessage?: string;
+  }[];
 };
 
 export type CreateSubmissionInput = {
@@ -234,9 +269,61 @@ export async function getProfile() {
   }
 }
 
-export async function getMySubmissions() {
-  const submissions = await apiRequest<unknown[]>("/api/me/submissions");
-  return submissions.map(normalizeSubmission);
+export async function updateSubmissionSharing(shareSubmissions: boolean) {
+  const user = await apiRequest<unknown>("/api/me/profile", {
+    method: "PATCH",
+    body: JSON.stringify({ share_submissions: shareSubmissions }),
+  });
+  return normalizeUser(user).shareSubmissions;
+}
+
+export async function getMySubmissions(limit = 50, offset = 0) {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const submissions = await apiRequest<unknown[]>(`/api/me/submissions?${query}`);
+  return submissions.map(normalizeSubmissionHistoryEntry);
+}
+
+export async function getSubmissionHistoryDetail(id: number, admin = false): Promise<SubmissionHistoryDetail | null> {
+  const detail = await readSubmissionHistoryDetail(
+    id,
+    admin ? "/api/admin/submissions" : "/api/me/submissions",
+    false
+  );
+  if (detail || admin) return detail;
+
+  return readSubmissionHistoryDetail(id, "/api/submissions/shared", true);
+}
+
+async function readSubmissionHistoryDetail(
+  id: number,
+  path: string,
+  sharedView: boolean
+): Promise<SubmissionHistoryDetail | null> {
+  try {
+    const value = await apiRequest<unknown>(`${path}/${encodeURIComponent(String(id))}`);
+    const source = objectValue(value);
+    const sourceCode = source.source_code ?? source.sourceCode;
+    const results = Array.isArray(source.results) ? source.results.map(objectValue) : [];
+    return {
+      ...normalizeSubmissionHistoryEntry(value),
+      judgedAt: optionalString(source.judged_at ?? source.judgedAt),
+      sharedView,
+      sourceCode: typeof sourceCode === "string" ? sourceCode : "",
+      results: results.map((result) => ({
+        id: numberValue(result.id, 0),
+        testCaseId: optionalNumber(result.test_case_id ?? result.testCaseId),
+        status: statusValue(result.status),
+        timeMs: numberValue(result.execution_time_ms ?? result.executionTimeMs, 0),
+        memoryKb: numberValue(result.memory_kb ?? result.memoryKb, 0),
+        errorMessage: optionalString(result.error_message ?? result.errorMessage),
+      })),
+    };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function getSolvedProblems(username: string) {
@@ -262,6 +349,32 @@ export async function submitProblem(input: CreateSubmissionInput) {
 export async function getSubmission(id: number) {
   const submission = await apiRequest<unknown>(`/api/submissions/${encodeURIComponent(String(id))}`);
   return normalizeSubmission(submission);
+}
+
+export async function getAdminSubmissions(
+  filters: AdminSubmissionFilters,
+  offset: number,
+  limit: number
+): Promise<SubmissionHistoryPage> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (filters.username) params.set("username", filters.username);
+  if (filters.problem) params.set("problem", filters.problem);
+  if (filters.status) params.set("status", filters.status);
+
+  return getSubmissionHistoryPage(`/api/admin/submissions?${params}`);
+}
+
+export async function getSharedSubmissions(limit: number, offset: number): Promise<SubmissionHistoryPage> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return getSubmissionHistoryPage(`/api/submissions/shared?${params}`);
+}
+
+async function getSubmissionHistoryPage(path: string): Promise<SubmissionHistoryPage> {
+  const payload = await apiRequest<{ submissions: unknown[]; has_more: boolean }>(path);
+  return {
+    submissions: payload.submissions.map(normalizeSubmissionHistoryEntry),
+    hasMore: payload.has_more,
+  };
 }
 
 export async function getAdminUsers() {
@@ -441,6 +554,7 @@ function normalizeUser(value: unknown): CurrentUser {
     solvedCount: numberValue(source.solved_count ?? source.solvedCount, 0),
     points: numberValue(source.points ?? source.earned_points ?? source.earnedPoints, 0),
     submissionsCount: numberValue(source.submissions_count ?? source.submissionsCount, 0),
+    shareSubmissions: booleanValue(source.share_submissions ?? source.shareSubmissions, false),
   };
 }
 
@@ -499,6 +613,15 @@ function normalizeSubmission(value: unknown): Submission {
     maxMemoryKb: numberValue(source.max_memory_kb ?? source.maxMemoryKb, 0),
     submittedAt: stringValue(source.submitted_at ?? source.submittedAt, new Date().toISOString()),
     errorMessage: optionalString(source.error_message ?? source.errorMessage ?? resultError),
+  };
+}
+
+function normalizeSubmissionHistoryEntry(value: unknown): SubmissionHistoryEntry {
+  const source = objectValue(value);
+  return {
+    ...normalizeSubmission(value),
+    problemPublic: booleanValue(source.problem_public ?? source.problemPublic, false),
+    username: stringValue(source.username, ""),
   };
 }
 
