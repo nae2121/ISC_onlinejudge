@@ -30,6 +30,7 @@ import type {
 } from "@/components/types";
 import type { Problem, ProblemSample, Submission } from "@/lib/api";
 import { getProblem, getSubmission, submitProblem } from "@/lib/api";
+import { canRetryJudge0Poll, isJudge0ResultComplete } from "@/lib/judge0";
 
 type AceEditor = {
   commands?: {
@@ -890,6 +891,8 @@ export function JudgeWorkbench() {
       }
     }
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), POLL_MAX_ATTEMPTS * POLL_INTERVAL_MS);
     try {
       setRunStatus("submitting");
       setStdout("送信中...");
@@ -903,7 +906,8 @@ export function JudgeWorkbench() {
         headers: {
           "content-type": "application/json"
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -915,7 +919,7 @@ export function JudgeWorkbench() {
       const immediateResult = submitResult.result ?? submitResult;
       const token = submitResult.token ?? submitResult.result?.token;
 
-      if (submitResult.done && submitResult.result) {
+      if (isJudge0ResultComplete(submitResult, immediateResult)) {
         const summary = executionSummaryFromJudgeResult(immediateResult);
         setExecutionSummary(summary);
         setStdout(outputText(summary) || decodeResultForDisplay(immediateResult, judgeSettings));
@@ -944,8 +948,13 @@ export function JudgeWorkbench() {
       });
 
       for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt += 1) {
-        const resultResponse = await fetch(`/api/proxy/result/${encodeURIComponent(token)}`);
+        const resultResponse = await fetch(`/api/proxy/result/${encodeURIComponent(token)}`, {
+          signal: controller.signal,
+        });
         if (!resultResponse.ok) {
+          if (!canRetryJudge0Poll(resultResponse.status)) {
+            throw new Error(`実行結果を取得できませんでした（HTTP ${resultResponse.status}）。`);
+          }
           setStdout(`ポーリング失敗: ${resultResponse.status}`);
           await new Promise((resolve) => window.setTimeout(resolve, POLL_INTERVAL_MS));
           continue;
@@ -957,13 +966,7 @@ export function JudgeWorkbench() {
         }
 
         const resultObject = resultPayload.result ?? resultPayload;
-        const statusId = resultObject.status?.id;
-        const done =
-          resultPayload.done !== undefined
-            ? !!resultPayload.done
-            : typeof statusId === "number" && statusId > 2;
-
-        if (done) {
+        if (isJudge0ResultComplete(resultPayload, resultObject)) {
           const summary = executionSummaryFromJudgeResult(resultObject);
           setExecutionSummary(summary);
           setStdout(outputText(summary) || decodeResultForDisplay(resultObject, judgeSettings));
@@ -987,15 +990,19 @@ export function JudgeWorkbench() {
       });
       setRunStatus("error");
     } catch (error) {
-      const message = `実行エラー: ${error instanceof Error ? error.message : String(error)}`;
+      const timedOut = controller.signal.aborted;
+      const message = timedOut
+        ? "実行結果の取得がタイムアウトしました。"
+        : `実行エラー: ${error instanceof Error ? error.message : String(error)}`;
       setStdout(message);
       setExecutionSummary({
         ...EMPTY_EXECUTION_SUMMARY,
         message,
-        status: "エラー",
+        status: timedOut ? "タイムアウト" : "エラー",
       });
       setRunStatus("error");
     } finally {
+      window.clearTimeout(timeoutId);
       window.setTimeout(() => editorRef.current?.resize(), 20);
     }
   }, [aceMode, judgeSettings, runStatus, selectedLanguage, stdin]);

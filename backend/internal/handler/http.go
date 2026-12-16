@@ -52,6 +52,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/admin/users", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminUsers)))
 	mux.Handle("/api/admin/users/", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminUserDetail)))
 	mux.Handle("/api/admin/registration-pin", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminRegistrationPin)))
+	mux.Handle("/api/admin/audit-logs", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminAuditLogs)))
 	mux.Handle("/api/admin/problems", s.requirePermission(service.PermissionEditAllProblems)(http.HandlerFunc(s.handleAdminProblems)))
 	mux.Handle("/api/admin/problems/", s.requirePermission(service.PermissionEditAllProblems)(http.HandlerFunc(s.handleAdminProblemDetail)))
 	mux.Handle("/api/admin/submissions", s.requirePermission(service.PermissionViewAllSubmissions)(http.HandlerFunc(s.handleAdminSubmissions)))

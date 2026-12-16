@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Group as PanelGroup,
   Panel,
@@ -13,12 +13,15 @@ import { ProblemPanel } from "@/components/problem/ProblemPanel";
 import type { JudgeSettings } from "@/components/types";
 import type { CurrentUser, Problem, Submission } from "@/lib/api";
 import { getProblem, getSolvedProblems, getSubmission, submitProblem } from "@/lib/api";
+import { canRetryJudge0Poll, isJudge0ResultComplete } from "@/lib/judge0";
 import type { JudgeStatus, RunResult, SubmitResult } from "@/types/submission";
 
 const DEFAULT_CUSTOM_INPUT = "5\n-2 1 -3 4 -1";
 const JUDGE_SETTINGS_KEY = "judge0_settings_v1";
 const POLL_INTERVAL_MS = 1000;
 const POLL_MAX_ATTEMPTS = 120;
+const RUN_TIMEOUT_MS = POLL_INTERVAL_MS * POLL_MAX_ATTEMPTS;
+const RUN_TIMEOUT_MESSAGE = "実行結果の取得がタイムアウトしました。";
 const REQUIRED_RESULT_FIELDS = [
   "stdout",
   "stderr",
@@ -55,6 +58,7 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
   const [judgeSettings, setJudgeSettings] = useState<JudgeSettings>(DEFAULT_JUDGE_SETTINGS);
   const [runResult, setRunResult] = useState<RunResult | null>(null);
   const [submitResult, setSubmitResult] = useState<SubmitResult | null>(null);
+  const runningRef = useRef(false);
 
   const samples = problem?.samples ?? [];
   const selectedSample = samples[selectedSampleIndex];
@@ -104,8 +108,12 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
 
   const runCode = useCallback(
     async (input: string, expectedOutput?: string) => {
+      if (runningRef.current) return;
+      runningRef.current = true;
       setIsRunning(true);
       setRunResult({ status: "WJ", stdout: "" });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), RUN_TIMEOUT_MS);
 
       try {
         const result = await submitAndPollRun({
@@ -114,15 +122,20 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
           input,
           judgeSettings,
           languageId,
+          signal: controller.signal,
         });
         setRunResult(result);
       } catch (error) {
         setRunResult({
           status: "IE",
           stdout: "",
-          stderr: error instanceof Error ? error.message : String(error),
+          stderr: controller.signal.aborted
+            ? RUN_TIMEOUT_MESSAGE
+            : error instanceof Error ? error.message : String(error),
         });
       } finally {
+        window.clearTimeout(timeoutId);
+        runningRef.current = false;
         setIsRunning(false);
       }
     },
@@ -282,12 +295,14 @@ async function submitAndPollRun({
   input,
   judgeSettings,
   languageId,
+  signal,
 }: {
   code: string;
   expectedOutput?: string;
   input: string;
   judgeSettings: JudgeSettings;
   languageId: number;
+  signal: AbortSignal;
 }) {
   const normalizedFields = normalizeJudgeFields(judgeSettings.fields);
   const requestPayload: Record<string, unknown> = {
@@ -314,6 +329,7 @@ async function submitAndPollRun({
       "content-type": "application/json",
     },
     body: JSON.stringify(requestPayload),
+    signal,
   });
 
   if (!response.ok) {
@@ -326,25 +342,25 @@ async function submitAndPollRun({
     responsePayload.token ?? (isRecord(responseResult) ? responseResult.token : undefined)
   );
   let result = isRecord(responseResult) ? responseResult : responsePayload;
-
-  if (!responsePayload.done && token) {
-    for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt += 1) {
-      await sleep(POLL_INTERVAL_MS);
-      const pollResponse = await fetch(`/api/proxy/result/${encodeURIComponent(token)}`);
-      if (!pollResponse.ok) continue;
-      const pollPayload = (await pollResponse.json()) as Record<string, unknown>;
-      const pollResult = pollPayload.result;
-      result = isRecord(pollResult) ? pollResult : pollPayload;
-      const statusValue = result.status;
-      const statusId = isRecord(statusValue) ? Number(statusValue.id) : undefined;
-      const done =
-        pollPayload.done !== undefined
-          ? !!pollPayload.done
-          : typeof statusId === "number" && statusId > 2;
-      if (done) break;
-    }
+  let done = isJudge0ResultComplete(responsePayload, result);
+  if (!done && !token) {
+    throw new Error("実行結果を取得できませんでした。");
   }
 
+  for (let attempt = 0; !done && attempt < POLL_MAX_ATTEMPTS; attempt += 1) {
+    await sleep(POLL_INTERVAL_MS);
+    const pollResponse = await fetch(`/api/proxy/result/${encodeURIComponent(token)}`, { signal });
+    if (!pollResponse.ok) {
+      if (canRetryJudge0Poll(pollResponse.status)) continue;
+      throw new Error(`実行結果を取得できませんでした（HTTP ${pollResponse.status}）。`);
+    }
+    const pollPayload = (await pollResponse.json()) as Record<string, unknown>;
+    const pollResult = pollPayload.result;
+    result = isRecord(pollResult) ? pollResult : pollPayload;
+    done = isJudge0ResultComplete(pollPayload, result);
+  }
+
+  if (!done) throw new Error(RUN_TIMEOUT_MESSAGE);
   return judge0ResultToRunResult(result, expectedOutput, judgeSettings);
 }
 
@@ -380,7 +396,7 @@ function judge0ResultToRunResult(
 
 function mapJudge0Status(statusValue: unknown): JudgeStatus {
   const statusObject = isRecord(statusValue) ? statusValue : {};
-  const idValue = statusObject.id;
+  const idValue = statusObject.id ?? statusValue;
   const id =
     typeof idValue === "number"
       ? idValue
@@ -405,7 +421,20 @@ function mapJudge0Status(statusValue: unknown): JudgeStatus {
       : typeof statusValue === "string"
         ? statusValue
         : "";
-  const value = description.toLowerCase();
+  const verdict = description.trim().toUpperCase();
+  switch (verdict) {
+    case "WJ":
+    case "AC":
+    case "WA":
+    case "TLE":
+    case "MLE":
+    case "RE":
+    case "CE":
+    case "OLE":
+    case "IE":
+      return verdict;
+  }
+  const value = verdict.toLowerCase();
   if (value.includes("queue") || value.includes("processing") || value.includes("waiting")) {
     return "WJ";
   }

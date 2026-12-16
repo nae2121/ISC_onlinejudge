@@ -117,7 +117,7 @@ func (s *UserService) UpdatePassword(ctx context.Context, userID int64, currentP
 	return s.store.RevokeSessionsByUserID(ctx, userID)
 }
 
-func (s *UserService) AdminUpdatePassword(ctx context.Context, targetUserID int64, newPassword string) error {
+func (s *UserService) AdminUpdatePassword(ctx context.Context, actorUserID, targetUserID int64, newPassword string) error {
 	if len(newPassword) < 8 {
 		return ErrInvalidInput
 	}
@@ -128,10 +128,19 @@ func (s *UserService) AdminUpdatePassword(ctx context.Context, targetUserID int6
 	if err != nil {
 		return err
 	}
-	if err := s.store.UpdateUserPasswordHash(ctx, targetUserID, string(hash)); err != nil {
-		return err
-	}
-	return s.store.RevokeSessionsByUserID(ctx, targetUserID)
+	return s.store.WithTransaction(ctx, func(tx *repository.Store) error {
+		if err := tx.UpdateUserPasswordHash(ctx, targetUserID, string(hash)); err != nil {
+			return err
+		}
+		if err := tx.RevokeSessionsByUserID(ctx, targetUserID); err != nil {
+			return err
+		}
+		return tx.InsertAdminAuditLog(ctx, repository.AdminAuditLogParams{
+			ActorUserID:  actorUserID,
+			TargetUserID: targetUserID,
+			Action:       "user.password.update",
+		})
+	})
 }
 
 func (s *UserService) ListSubmissionsByUsername(ctx context.Context, username string, limit int) ([]repository.Submission, error) {
