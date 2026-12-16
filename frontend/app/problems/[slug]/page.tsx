@@ -10,7 +10,7 @@ export default function ProblemDetailPage() {
 
   return (
     <ProtectedPage showHeader={false}>
-      {(user) => <ProblemWorkspace slug={decodeURIComponent(slug)} user={user} />}
+      {(user) => <ProblemWorkspace key={slug} slug={slug} user={user} />}
     </ProtectedPage>
   );
 }

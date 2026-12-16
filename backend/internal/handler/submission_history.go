@@ -18,6 +18,7 @@ type submissionHistoryResponse struct {
 	ProblemTitle  string  `json:"problem_title"`
 	ProblemPublic bool    `json:"problem_public"`
 	Language      string  `json:"language"`
+	TaskLabel     string  `json:"task_label,omitempty"`
 	SourceCode    *string `json:"source_code,omitempty"`
 }
 
@@ -34,6 +35,7 @@ func toSubmissionHistoryResponse(entry repository.SubmissionHistoryEntry) submis
 		ProblemTitle:       entry.ProblemTitle,
 		ProblemPublic:      entry.ProblemPublic,
 		Language:           entry.Language,
+		TaskLabel:          entry.TaskLabel,
 	}
 }
 
@@ -89,27 +91,23 @@ func (s *Server) handleMeSubmissionDetail(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleVisibleSubmissions(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUserFromRequest(r)
-	if !ok || user.ID <= 0 {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-	s.writeVisibleSubmissionHistory(w, r, &user.ID)
+	s.writeVisibleSubmissionHistory(w, r, true)
 }
 
 func (s *Server) handleSharedSubmissions(w http.ResponseWriter, r *http.Request) {
-	s.writeVisibleSubmissionHistory(w, r, nil)
+	s.writeVisibleSubmissionHistory(w, r, false)
 }
 
-func (s *Server) writeVisibleSubmissionHistory(w http.ResponseWriter, r *http.Request, viewerID *int64) {
+func (s *Server) writeVisibleSubmissionHistory(w http.ResponseWriter, r *http.Request, includeOwn bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	user, _ := currentUserFromRequest(r)
 	limit := parseQueryInt(r, "limit", 50)
 	offset := parseQueryInt(r, "offset", 0)
-	entries, hasMore, err := s.submissions.ListVisibleSubmissionHistory(r.Context(), viewerID, limit, offset)
+	entries, hasMore, err := s.submissions.ListVisibleSubmissionHistory(r.Context(), user.ID, includeOwn, limit, offset)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -131,7 +129,8 @@ func (s *Server) handleSharedSubmissionDetail(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "submission not found")
 		return
 	}
-	entry, results, err := s.submissions.GetSharedSubmissionHistory(r.Context(), id)
+	user, _ := currentUserFromRequest(r)
+	entry, results, err := s.submissions.GetSharedSubmissionHistory(r.Context(), id, user.ID)
 	writeSubmissionHistoryDetail(w, entry, results, err, false)
 }
 

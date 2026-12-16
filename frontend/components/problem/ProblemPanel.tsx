@@ -2,11 +2,12 @@ import { BookOpen, Clock, Database, Trophy } from "lucide-react";
 import type { Problem } from "@/lib/api";
 
 type ProblemPanelProps = {
+  taskLabel?: string;
   loading: boolean;
   problem: Problem | null;
 };
 
-export function ProblemPanel({ loading, problem }: ProblemPanelProps) {
+export function ProblemPanel({ loading, problem, taskLabel }: ProblemPanelProps) {
   if (loading) {
     return <div className="p-5 text-sm text-zinc-500 dark:text-[#8b949e]">問題を読み込み中...</div>;
   }
@@ -19,7 +20,7 @@ export function ProblemPanel({ loading, problem }: ProblemPanelProps) {
     <div className="h-full min-w-0 overflow-y-auto px-5 py-4 text-zinc-800 [scrollbar-color:#d4d4d8_transparent] [scrollbar-width:thin] dark:text-[#e6edf3] dark:[scrollbar-color:#30363d_transparent]">
       <div className="mb-4">
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-[#8b949e]">
-          <span>{problem.slug}</span>
+          <span>{taskLabel ?? problem.slug}</span>
           <span className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 dark:border-[#30363d] dark:bg-[#161b22]">
             {problem.score} pts
           </span>

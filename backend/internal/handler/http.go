@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ type Server struct {
 	submissions *service.SubmissionService
 	auth        *service.AuthService
 	users       *service.UserService
+	contests    *service.ContestService
 }
 
 func NewServer(
@@ -28,12 +30,14 @@ func NewServer(
 	submissions *service.SubmissionService,
 	auth *service.AuthService,
 	users *service.UserService,
+	contests *service.ContestService,
 ) *Server {
 	return &Server{
 		problems:    problems,
 		submissions: submissions,
 		auth:        auth,
 		users:       users,
+		contests:    contests,
 	}
 }
 
@@ -44,7 +48,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/auth/login", s.handleAuthLogin)
 	mux.Handle("/api/auth/logout", s.requireAuth(http.HandlerFunc(s.handleAuthLogout)))
 	mux.Handle("/api/auth/me", s.requireAuth(http.HandlerFunc(s.handleAuthMe)))
-	mux.HandleFunc("/api/users/", s.handleUserRoutes)
+	mux.Handle("/api/users/", s.withOptionalAuth(http.HandlerFunc(s.handleUserRoutes)))
 	mux.Handle("/api/me/profile", s.requireAuth(http.HandlerFunc(s.handleMeProfile)))
 	mux.Handle("/api/me/password", s.requireAuth(http.HandlerFunc(s.handleMePassword)))
 	mux.Handle("/api/me/submissions", s.requireAuth(http.HandlerFunc(s.handleMeSubmissions)))
@@ -53,6 +57,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/admin/users/", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminUserDetail)))
 	mux.Handle("/api/admin/registration-pin", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminRegistrationPin)))
 	mux.Handle("/api/admin/audit-logs", s.requirePermission(service.PermissionManageUsers)(http.HandlerFunc(s.handleAdminAuditLogs)))
+	mux.Handle("/api/admin/contests", s.requirePermission(service.PermissionManageContests)(http.HandlerFunc(s.handleAdminContests)))
+	mux.Handle("/api/admin/contests/", s.requirePermission(service.PermissionManageContests)(http.HandlerFunc(s.handleAdminContestDetail)))
 	mux.Handle("/api/admin/problems", s.requirePermission(service.PermissionEditAllProblems)(http.HandlerFunc(s.handleAdminProblems)))
 	mux.Handle("/api/admin/problems/", s.requirePermission(service.PermissionEditAllProblems)(http.HandlerFunc(s.handleAdminProblemDetail)))
 	mux.Handle("/api/admin/submissions", s.requirePermission(service.PermissionViewAllSubmissions)(http.HandlerFunc(s.handleAdminSubmissions)))
@@ -60,13 +66,15 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/api/admin/judge-jobs", s.requirePermission(service.PermissionViewJudgeWorkers)(http.HandlerFunc(s.handleAdminJudgeJobs)))
 	mux.Handle("/api/admin/judge-jobs/", s.requirePermission(service.PermissionViewJudgeWorkers)(http.HandlerFunc(s.handleAdminJudgeJobDetail)))
 	mux.HandleFunc("/api/problems", s.handleProblems)
-	mux.HandleFunc("/api/problems/", s.handleProblemDetail)
+	mux.Handle("/api/problems/", s.withOptionalAuth(http.HandlerFunc(s.handleProblemDetail)))
+	mux.Handle("/api/contests", s.withOptionalAuth(http.HandlerFunc(s.handleContests)))
+	mux.Handle("/api/contests/", s.withOptionalAuth(http.HandlerFunc(s.handleContest)))
 	mux.HandleFunc("/api/languages", s.handleLanguages)
 	mux.Handle("GET /api/submissions", s.requirePermission(service.PermissionViewPublicSubmissions)(http.HandlerFunc(s.handleVisibleSubmissions)))
 	mux.Handle("/api/submissions", s.requireAuth(http.HandlerFunc(s.handleSubmissions)))
 	mux.Handle("/api/submissions/shared", s.requirePermission(service.PermissionViewPublicSubmissions)(http.HandlerFunc(s.handleSharedSubmissions)))
 	mux.Handle("/api/submissions/shared/", s.requirePermission(service.PermissionViewPublicSubmissions)(http.HandlerFunc(s.handleSharedSubmissionDetail)))
-	mux.HandleFunc("/api/submissions/", s.handleSubmissionDetail)
+	mux.Handle("/api/submissions/", s.requireAuth(http.HandlerFunc(s.handleSubmissionDetail)))
 	return requestTimeout(logging(mux), 15*time.Second)
 }
 
@@ -96,6 +104,7 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProblemDetail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -104,6 +113,20 @@ func (s *Server) handleProblemDetail(w http.ResponseWriter, r *http.Request) {
 	if slug == "" || strings.Contains(slug, "/") {
 		writeError(w, http.StatusNotFound, "problem not found")
 		return
+	}
+	if user, signedIn := currentUserFromRequest(r); signedIn {
+		location, err := s.contests.FindActiveTask(r.Context(), user.ID, slug)
+		if err == nil {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error":       "problem is part of an active contest",
+				"redirect_to": "/contests/" + url.PathEscape(location.ContestSlug) + "/tasks/" + url.PathEscape(location.Label),
+			})
+			return
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to resolve contest task")
+			return
+		}
 	}
 	problem, cases, err := s.problems.GetBySlug(r.Context(), slug)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -114,14 +137,7 @@ func (s *Server) handleProblemDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp := problemDetailResponse{
-		Problem:   toProblemResponse(problem),
-		TestCases: make([]testCaseResponse, 0, len(cases)),
-	}
-	for _, tc := range cases {
-		resp.TestCases = append(resp.TestCases, toTestCaseResponse(tc))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, toProblemDetailResponse(problem, cases))
 }
 
 func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +202,7 @@ func (s *Server) handleSubmissions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSubmissionDetail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -196,7 +213,8 @@ func (s *Server) handleSubmissionDetail(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "submission not found")
 		return
 	}
-	submission, err := s.submissions.Get(r.Context(), id)
+	user, _ := currentUserFromRequest(r)
+	submission, err := s.submissions.Get(r.Context(), id, user.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "submission not found")
 		return
@@ -258,7 +276,7 @@ type problemResponse struct {
 }
 
 type problemDetailResponse struct {
-	Problem   problemResponse   `json:"problem"`
+	Problem   problemResponse    `json:"problem"`
 	TestCases []testCaseResponse `json:"test_cases"`
 }
 
@@ -280,17 +298,29 @@ type languageResponse struct {
 }
 
 type submissionResponse struct {
-	ID          int64                      `json:"id"`
-	UserID      int64                      `json:"user_id"`
-	ProblemID   int64                      `json:"problem_id"`
-	LanguageID  int64                      `json:"language_id"`
-	Status      string                     `json:"status"`
-	Score       int                        `json:"score"`
-	MaxTimeMS   int                        `json:"max_time_ms"`
-	MaxMemoryKB int                        `json:"max_memory_kb"`
-	SubmittedAt time.Time                  `json:"submitted_at"`
-	JudgedAt    *time.Time                 `json:"judged_at,omitempty"`
-	Results     []submissionResultResponse `json:"results,omitempty"`
+	ID               int64                      `json:"id"`
+	UserID           int64                      `json:"user_id"`
+	ProblemID        int64                      `json:"problem_id"`
+	LanguageID       int64                      `json:"language_id"`
+	Status           string                     `json:"status"`
+	Score            int                        `json:"score"`
+	MaxTimeMS        int                        `json:"max_time_ms"`
+	MaxMemoryKB      int                        `json:"max_memory_kb"`
+	SubmittedAt      time.Time                  `json:"submitted_at"`
+	JudgedAt         *time.Time                 `json:"judged_at,omitempty"`
+	ContestID        *int64                     `json:"contest_id"`
+	ContestProblemID *int64                     `json:"contest_problem_id"`
+	Results          []submissionResultResponse `json:"results,omitempty"`
+}
+
+func toProblemDetailResponse(problem repository.Problem, cases []service.AdminProblemTestCase) problemDetailResponse {
+	resp := problemDetailResponse{
+		Problem: toProblemResponse(problem), TestCases: make([]testCaseResponse, 0, len(cases)),
+	}
+	for _, tc := range cases {
+		resp.TestCases = append(resp.TestCases, toTestCaseResponse(tc))
+	}
+	return resp
 }
 
 type submissionResultResponse struct {
@@ -344,16 +374,18 @@ func toLanguageResponse(language repository.Language) languageResponse {
 
 func toSubmissionResponse(submission repository.Submission, results []repository.SubmissionResult) submissionResponse {
 	resp := submissionResponse{
-		ID:          submission.ID,
-		UserID:      submission.UserID,
-		ProblemID:   submission.ProblemID,
-		LanguageID:  submission.LanguageID,
-		Status:      submission.Status,
-		Score:       submission.Score,
-		MaxTimeMS:   submission.MaxTimeMS,
-		MaxMemoryKB: submission.MaxMemoryKB,
-		SubmittedAt: submission.SubmittedAt,
-		JudgedAt:    nullTime(submission.JudgedAt),
+		ID:               submission.ID,
+		UserID:           submission.UserID,
+		ProblemID:        submission.ProblemID,
+		LanguageID:       submission.LanguageID,
+		Status:           submission.Status,
+		Score:            submission.Score,
+		MaxTimeMS:        submission.MaxTimeMS,
+		MaxMemoryKB:      submission.MaxMemoryKB,
+		SubmittedAt:      submission.SubmittedAt,
+		JudgedAt:         nullTime(submission.JudgedAt),
+		ContestID:        nullInt64(submission.ContestID),
+		ContestProblemID: nullInt64(submission.ContestProblemID),
 	}
 	for _, result := range results {
 		resp.Results = append(resp.Results, submissionResultResponse{

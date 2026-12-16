@@ -61,6 +61,7 @@ type JudgeLanguage = {
 };
 
 type EditorPanelProps = {
+  canSubmit?: boolean;
   code: string;
   isRunning: boolean;
   isSubmitting: boolean;
@@ -74,6 +75,7 @@ type EditorPanelProps = {
 };
 
 export function EditorPanel({
+  canSubmit = true,
   code,
   isRunning,
   isSubmitting,
@@ -352,7 +354,7 @@ export function EditorPanel({
           </button>
           <button
             className="inline-flex h-8 items-center gap-2 rounded border border-blue-500/30 bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !canSubmit}
             onClick={onSubmit}
             type="button"
           >

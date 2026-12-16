@@ -65,7 +65,7 @@ func (q *Queries) ListContestParticipants(ctx context.Context, contestID int64) 
 }
 
 const listContestProblems = `-- name: ListContestProblems :many
-SELECT contest_id, problem_id, alias, order_index, score
+SELECT contest_id, problem_id, label AS alias, order_index, score
 FROM contest_problems
 WHERE contest_id = $1
 ORDER BY order_index ASC

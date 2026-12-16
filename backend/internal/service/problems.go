@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"onlinejudge/backend/internal/repository"
 	"onlinejudge/backend/internal/storage"
 )
@@ -231,6 +233,22 @@ func (s *ProblemService) GetBySlug(ctx context.Context, slug string) (repository
 	if err != nil {
 		return repository.Problem{}, nil, err
 	}
+	if !problem.IsPublic {
+		return repository.Problem{}, nil, pgx.ErrNoRows
+	}
+	return s.problemWithSamples(ctx, problem)
+}
+
+func (s *ProblemService) ContestProblemWithSamples(ctx context.Context, task repository.ContestTask) (repository.Problem, []AdminProblemTestCase, error) {
+	problem, err := s.store.GetProblemByID(ctx, task.ProblemID)
+	if err != nil {
+		return repository.Problem{}, nil, err
+	}
+	problem.Score = task.Score
+	return s.problemWithSamples(ctx, problem)
+}
+
+func (s *ProblemService) problemWithSamples(ctx context.Context, problem repository.Problem) (repository.Problem, []AdminProblemTestCase, error) {
 	cases, err := s.listTestCasesWithContent(ctx, problem.ID, false)
 	if err != nil {
 		return repository.Problem{}, nil, err
