@@ -246,12 +246,21 @@ export type RegisterInput = {
 
 const API_REQUEST_TIMEOUT_MS = 15_000;
 
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number;
+  redirectTo?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, redirectTo?: string) {
     super(message);
     this.status = status;
+    this.redirectTo = redirectTo;
+  }
+}
+
+export function contestTaskRedirect(error: unknown) {
+  if (error instanceof ApiError && error.status === 409 &&
+      error.redirectTo && /^\/contests\/[^/?#]+\/tasks\/[^/?#]+$/.test(error.redirectTo)) {
+    return error.redirectTo;
   }
 }
 
@@ -576,7 +585,7 @@ export async function copyAdminProblem(id: number) {
   return normalizeAdminProblem(payload);
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}) {
+export async function apiRequest<T>(path: string, init: RequestInit = {}) {
   const controller = new AbortController();
   const timeoutID = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
   let response: Response;
@@ -605,8 +614,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}) {
   }
 
   if (!response.ok) {
-    const message = await errorMessage(response);
-    throw new ApiError(response.status, message || response.statusText);
+    throw await readApiError(response);
   }
 
   if (response.status === 204) {
@@ -616,18 +624,22 @@ async function apiRequest<T>(path: string, init: RequestInit = {}) {
   return (await response.json()) as T;
 }
 
-async function errorMessage(response: Response) {
+async function readApiError(response: Response) {
   const text = await response.text().catch(() => "");
   if (!text) {
-    return response.statusText;
+    return new ApiError(response.status, response.statusText);
   }
 
   try {
     const payload = JSON.parse(text) as unknown;
     const source = objectValue(payload);
-    return stringValue(source.error ?? source.message, text);
+    return new ApiError(
+      response.status,
+      stringValue(source.error ?? source.message, text) || response.statusText,
+      optionalString(source.redirect_to)
+    );
   } catch {
-    return text;
+    return new ApiError(response.status, text);
   }
 }
 
@@ -655,7 +667,7 @@ function normalizeUser(value: unknown): CurrentUser {
   };
 }
 
-function normalizeProblem(value: unknown): Problem {
+export function normalizeProblem(value: unknown): Problem {
   const source = objectValue(value);
   const wrappedProblem = objectValue(source.problem);
   const problem = Object.keys(wrappedProblem).length > 0 ? wrappedProblem : source;
@@ -685,7 +697,7 @@ function normalizeProblem(value: unknown): Problem {
   };
 }
 
-function normalizeSubmission(value: unknown): Submission {
+export function normalizeSubmission(value: unknown): Submission {
   const source = objectValue(value);
   const problemID = numberValue(source.problem_id ?? source.problemId, 0);
   const languageID = numberValue(source.language_id ?? source.languageId, 0);

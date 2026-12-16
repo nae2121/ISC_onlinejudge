@@ -25,6 +25,14 @@ func (s *Server) handleUserRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := parts[0]
+	viewer, signedIn := currentUserFromRequest(r)
+	if len(parts) == 2 && (parts[1] == "submissions" || parts[1] == "solved") {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !signedIn {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+	}
 
 	switch {
 	case len(parts) == 1:
@@ -36,7 +44,7 @@ func (s *Server) handleUserRoutes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, toUserProfileResponse(user))
 	case parts[1] == "submissions":
 		limit := parseQueryInt(r, "limit", 50)
-		submissions, err := s.users.ListSubmissionsByUsername(r.Context(), username, limit)
+		submissions, err := s.users.ListSubmissionsByUsername(r.Context(), username, viewer.ID, limit)
 		if err != nil {
 			writeServiceError(w, err)
 			return
@@ -47,7 +55,7 @@ func (s *Server) handleUserRoutes(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	case parts[1] == "solved":
-		problems, err := s.users.ListSolvedProblemsByUsername(r.Context(), username)
+		problems, err := s.users.ListSolvedProblemsByUsername(r.Context(), username, viewer.ID)
 		if err != nil {
 			writeServiceError(w, err)
 			return

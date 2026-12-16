@@ -1,4 +1,4 @@
-import { ClipboardList, Gauge, ListChecks, ServerCog, ShieldCheck, UserCircle } from "lucide-react";
+import { ClipboardList, Gauge, ListChecks, ServerCog, ShieldCheck, Trophy, UserCircle } from "lucide-react";
 import Link from "next/link";
 import type { CurrentUser } from "@/lib/api";
 import { canViewJudgeJobs, isAdminUser } from "@/lib/api";
@@ -23,6 +23,13 @@ export function Header({ user }: { user: CurrentUser }) {
           >
             <ListChecks className="h-4 w-4" aria-hidden="true" />
             <span>Problems</span>
+          </Link>
+          <Link
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+            href="/contests"
+          >
+            <Trophy className="h-4 w-4" aria-hidden="true" />
+            <span>Contests</span>
           </Link>
           <Link
             className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"

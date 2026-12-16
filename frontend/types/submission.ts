@@ -10,6 +10,7 @@ export type RunResult = {
 
 export type SubmitResult = {
   submissionId: number;
+  contestHref?: string;
   status: JudgeStatus;
   score: number;
   scoreAdded: boolean;

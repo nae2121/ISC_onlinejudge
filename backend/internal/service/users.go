@@ -143,21 +143,21 @@ func (s *UserService) AdminUpdatePassword(ctx context.Context, actorUserID, targ
 	})
 }
 
-func (s *UserService) ListSubmissionsByUsername(ctx context.Context, username string, limit int) ([]repository.Submission, error) {
+func (s *UserService) ListSubmissionsByUsername(ctx context.Context, username string, viewerID int64, limit int) ([]repository.Submission, error) {
 	if _, err := s.GetByUsername(ctx, username); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	return s.store.ListSubmissionsByUsername(ctx, username, limit)
+	return s.store.ListSubmissionsByUsername(ctx, username, viewerID, limit)
 }
 
-func (s *UserService) ListSolvedProblemsByUsername(ctx context.Context, username string) ([]repository.Problem, error) {
+func (s *UserService) ListSolvedProblemsByUsername(ctx context.Context, username string, viewerID int64) ([]repository.Problem, error) {
 	if _, err := s.GetByUsername(ctx, username); err != nil {
 		return nil, err
 	}
-	return s.store.ListSolvedProblemsByUsername(ctx, username)
+	return s.store.ListSolvedProblemsByUsername(ctx, username, viewerID)
 }
 
 func (s *UserService) AdminUpdateRole(ctx context.Context, actorUserID, targetUserID int64, role string) (repository.User, error) {

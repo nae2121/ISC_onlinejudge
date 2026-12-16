@@ -84,7 +84,7 @@ export function ResultView({ isRunning, runResult, submitResult }: ResultViewPro
               <Info className="h-4 w-4 text-zinc-500 dark:text-[#8b949e]" aria-hidden="true" />
             )}
             {submitResult.submissionId > 0 ? (
-              <Link className="hover:underline" href={`/submissions/${submitResult.submissionId}`}>
+              <Link className="hover:underline" href={submitResult.contestHref ?? `/submissions/${submitResult.submissionId}`}>
                 提出 #{submitResult.submissionId}
               </Link>
             ) : <span>提出</span>}
@@ -92,9 +92,11 @@ export function ResultView({ isRunning, runResult, submitResult }: ResultViewPro
           </div>
           <p className="mt-2 text-xs text-zinc-500 dark:text-[#8b949e]">
             {submitResult.status === "AC"
-              ? submitResult.scoreAdded
-                ? `${submitResult.score} 点を獲得しました。`
-                : "AC済みのため得点は加算されません。"
+              ? submitResult.contestHref
+                ? "コンテストの提出が正解しました。"
+                : submitResult.scoreAdded
+                  ? `${submitResult.score} 点を獲得しました。`
+                  : "AC済みのため得点は加算されません。"
               : submitInfo?.description}
           </p>
         </div>

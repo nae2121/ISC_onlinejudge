@@ -118,12 +118,12 @@ type TestCase struct {
 }
 
 type Language struct {
-	ID                  int64
-	Name                string
-	Version             string
-	SourceFileName      string
-	CompileCommand      sql.NullString
-	RunCommand          string
+	ID                    int64
+	Name                  string
+	Version               string
+	SourceFileName        string
+	CompileCommand        sql.NullString
+	RunCommand            string
 	TimeLimitMultiplier   float64
 	MemoryLimitMultiplier float64
 	IsActive              bool
@@ -132,17 +132,19 @@ type Language struct {
 }
 
 type Submission struct {
-	ID          int64
-	UserID      int64
-	ProblemID   int64
-	LanguageID  int64
-	SourceCode  string
-	Status      string
-	Score       int
-	MaxTimeMS   int
-	MaxMemoryKB int
-	SubmittedAt time.Time
-	JudgedAt    sql.NullTime
+	ID               int64
+	UserID           int64
+	ProblemID        int64
+	LanguageID       int64
+	SourceCode       string
+	Status           string
+	Score            int
+	MaxTimeMS        int
+	MaxMemoryKB      int
+	SubmittedAt      time.Time
+	JudgedAt         sql.NullTime
+	ContestID        sql.NullInt64
+	ContestProblemID sql.NullInt64
 }
 
 type SubmissionResult struct {
@@ -246,11 +248,13 @@ type AdminAuditLogParams struct {
 }
 
 type CreateSubmissionParams struct {
-	UserID     int64
-	ProblemID  int64
-	LanguageID int64
-	SourceCode string
-	Priority   int
+	UserID           int64
+	ProblemID        int64
+	LanguageID       int64
+	SourceCode       string
+	Priority         int
+	ContestID        sql.NullInt64
+	ContestProblemID sql.NullInt64
 }
 
 type InsertResultParams struct {

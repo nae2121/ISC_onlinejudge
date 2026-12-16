@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Group as PanelGroup,
@@ -10,9 +12,11 @@ import { EditorPanel, cppInitialCode } from "@/components/problem/EditorPanel";
 import { IOPanel } from "@/components/problem/IOPanel";
 import { ProblemHeader } from "@/components/problem/ProblemHeader";
 import { ProblemPanel } from "@/components/problem/ProblemPanel";
+import { ContestHeader, useContestPhaseRefresh } from "@/components/contest/ContestPage";
 import type { JudgeSettings } from "@/components/types";
 import type { CurrentUser, Problem, Submission } from "@/lib/api";
-import { getProblem, getSolvedProblems, getSubmission, submitProblem } from "@/lib/api";
+import { ApiError, contestTaskRedirect, getProblem, getSolvedProblems, getSubmission, submitProblem } from "@/lib/api";
+import { contestPath, getContestSubmission, getContestTask, submitContestTask, type Contest } from "@/lib/contests";
 import { canRetryJudge0Poll, isJudge0ResultComplete } from "@/lib/judge0";
 import type { JudgeStatus, RunResult, SubmitResult } from "@/types/submission";
 
@@ -41,13 +45,21 @@ const DEFAULT_JUDGE_SETTINGS: JudgeSettings = {
 };
 
 type ProblemWorkspaceProps = {
-  slug: string;
   user: CurrentUser;
-};
+} & (
+  | { slug: string; contestTask?: never }
+  | { slug?: never; contestTask: { slug: string; label: string } }
+);
 
-export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
+export function ProblemWorkspace({ slug, user, contestTask }: ProblemWorkspaceProps) {
+  const router = useRouter();
+  const contestSlug = contestTask?.slug;
+  const taskLabel = contestTask?.label;
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [contest, setContest] = useState<Contest | null>(null);
+  const [contestRevision, setContestRevision] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [code, setCode] = useState(cppInitialCode);
   const [languageId, setLanguageId] = useState(54);
   const [activeTab, setActiveTab] = useState<"tests" | "custom">("tests");
@@ -62,6 +74,8 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
 
   const samples = problem?.samples ?? [];
   const selectedSample = samples[selectedSampleIndex];
+  const refreshContest = useCallback(() => setContestRevision((revision) => revision + 1), []);
+  useContestPhaseRefresh(contest, refreshContest);
 
   useEffect(() => {
     setJudgeSettings(readJson<JudgeSettings>(JUDGE_SETTINGS_KEY, DEFAULT_JUDGE_SETTINGS));
@@ -70,36 +84,60 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
   useEffect(() => {
     let ignore = false;
     setLoading(true);
+    setLoadError("");
 
-    Promise.all([getProblem(slug), getSolvedProblems(user.username).catch(() => [])])
-      .then(([nextProblem, solvedProblems]) => {
+    async function load() {
+      let redirecting = false;
+      try {
+        let nextProblem: Problem | null;
+        if (contestSlug && taskLabel) {
+          const detail = await getContestTask(contestSlug, taskLabel);
+          if (ignore) return;
+          setContest(detail.contest);
+          nextProblem = detail.problem;
+        } else {
+          nextProblem = await getProblem(slug ?? "");
+          if (nextProblem) {
+            const { id, slug: problemSlug } = nextProblem;
+            const solved = await getSolvedProblems(user.username).catch(() => []);
+            nextProblem = {
+              ...nextProblem,
+              solved: solved.some((entry) => entry.slug === problemSlug || entry.id === id),
+            };
+          }
+        }
         if (ignore) return;
-        const solvedKeys = new Set(
-          solvedProblems.flatMap((solvedProblem) => [
-            solvedProblem.slug,
-            solvedProblem.id ? String(solvedProblem.id) : "",
-          ])
-        );
-        setProblem(
-          nextProblem
-            ? {
-                ...nextProblem,
-                solved: solvedKeys.has(nextProblem.slug) || solvedKeys.has(String(nextProblem.id)),
-              }
-            : null
-        );
+        setProblem(nextProblem);
         if (nextProblem?.samples[0]?.input) {
           setCustomInput(nextProblem.samples[0].input);
         }
-      })
-      .finally(() => {
-        if (!ignore) setLoading(false);
-      });
+      } catch (error) {
+        if (ignore) return;
+        const destination = contestTaskRedirect(error);
+        if (destination) {
+          redirecting = true;
+          router.replace(destination);
+          return;
+        }
+        if (contestSlug) {
+          setContest(null);
+          setProblem(null);
+        }
+        if (contestSlug && error instanceof ApiError && error.status === 403) {
+          setLoadError("参加登録とコンテストの開催時間を確認してください。");
+        } else {
+          setLoadError(error instanceof Error ? error.message : "問題を取得できませんでした。");
+        }
+      } finally {
+        if (!ignore && !redirecting) setLoading(false);
+      }
+    }
 
+    void load();
     return () => {
       ignore = true;
     };
-  }, [slug, user.username]);
+  }, [contestRevision, contestSlug, router, slug, taskLabel, user.username]);
 
   const runInput = useMemo(
     () => (activeTab === "tests" ? selectedSample?.input ?? customInput : customInput),
@@ -143,21 +181,25 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
   );
 
   const handleSubmit = useCallback(async () => {
-    if (!problem) return;
+    if (!problem || loading || (contestSlug && !contest?.canSubmit)) return;
     setIsSubmitting(true);
     setSubmitResult(null);
 
     try {
-      let submission = await submitProblem({
-        languageId,
-        problemId: problem.id || undefined,
-        problemSlug: problem.slug,
-        sourceCode: code,
-      });
-      const alreadySolved = !!problem.solved;
+      let submission = contestSlug && taskLabel
+        ? await submitContestTask(contestSlug, taskLabel, { languageId, sourceCode: code })
+        : await submitProblem({
+            languageId,
+            problemId: problem.id || undefined,
+            problemSlug: problem.slug,
+            sourceCode: code,
+          });
+      const alreadySolved = !contestSlug && !!problem.solved;
+      const contestHref = contestSlug ? `${contestPath(contestSlug)}/submissions` : undefined;
 
       setSubmitResult({
         alreadySolved,
+        contestHref,
         score: 0,
         scoreAdded: false,
         status: submissionStatusToJudgeStatus(submission),
@@ -171,7 +213,9 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
         attempt += 1
       ) {
         await sleep(POLL_INTERVAL_MS);
-        submission = await getSubmission(submission.id);
+        submission = contestSlug
+          ? await getContestSubmission(contestSlug, submission.id)
+          : await getSubmission(submission.id);
         setSubmitResult((current) =>
           current
             ? {
@@ -184,14 +228,15 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
       }
 
       const status = submissionStatusToJudgeStatus(submission);
-      const scoreAdded = status === "AC" && !alreadySolved;
+      const scoreAdded = status === "AC" && !contestSlug && !alreadySolved;
 
-      if (status === "AC") {
+      if (status === "AC" && !contestSlug) {
         setProblem({ ...problem, solved: true });
       }
 
       setSubmitResult({
         alreadySolved,
+        contestHref,
         score: status === "AC" ? problem.score : 0,
         scoreAdded,
         status,
@@ -205,6 +250,11 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
         memoryKb: submission.maxMemoryKb || undefined,
       });
     } catch (error) {
+      const destination = contestTaskRedirect(error);
+      if (destination) {
+        router.replace(destination);
+        return;
+      }
       setSubmitResult({
         alreadySolved: false,
         score: 0,
@@ -220,11 +270,25 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
     } finally {
       setIsSubmitting(false);
     }
-  }, [code, languageId, problem]);
+  }, [code, contest?.canSubmit, contestSlug, languageId, loading, problem, router, taskLabel]);
+
+  if (contestSlug && (!contest || !problem)) {
+    return (
+      <main className="mx-auto grid w-full max-w-5xl gap-4 px-4 py-8">
+        <Link className="w-fit text-sm font-semibold text-teal-700 hover:underline" href={contestPath(contestSlug)}>
+          コンテストに戻る
+        </Link>
+        <p className="rounded-md border border-zinc-200 bg-white p-5 text-sm text-zinc-700"
+          role={loading ? "status" : "alert"}>
+          {loading ? "コンテスト問題を読み込み中…" : loadError || "コンテスト問題を表示できません。"}
+        </p>
+      </main>
+    );
+  }
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-zinc-50 text-zinc-950 dark:bg-[#0d1117] dark:text-[#e6edf3]">
-      <ProblemHeader problem={problem} user={user} />
+      {contest ? <ContestHeader contest={contest} section="tasks" compact /> : <ProblemHeader problem={problem} user={user} />}
 
       <PanelGroup
         className="min-h-0 flex-1"
@@ -238,7 +302,11 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
           maxSize="55%"
           minSize="27%"
         >
-          <ProblemPanel loading={loading} problem={problem} />
+          {loadError ? (
+            <p className="p-5 text-sm text-rose-600" role="alert">{loadError}</p>
+          ) : (
+            <ProblemPanel loading={loading} problem={problem} taskLabel={taskLabel} />
+          )}
         </Panel>
         <PanelResizeHandle className="w-1 bg-zinc-200 transition-colors hover:bg-teal-500 dark:bg-[#30363d] dark:hover:bg-blue-500" />
         <Panel
@@ -249,6 +317,7 @@ export function ProblemWorkspace({ slug, user }: ProblemWorkspaceProps) {
           minSize="22%"
         >
           <EditorPanel
+            canSubmit={!loading && Boolean(problem) && (!contestSlug || Boolean(contest?.canSubmit))}
             code={code}
             isRunning={isRunning}
             isSubmitting={isSubmitting}

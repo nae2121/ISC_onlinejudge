@@ -60,13 +60,17 @@ WITH solved AS (
   FROM submissions s
   JOIN problems p ON p.id = s.problem_id
   WHERE s.user_id = $1
+    AND s.contest_id IS NULL
+    AND `+outsideActiveContest("s.problem_id", "$1")+`
     AND s.status = 'AC'
     AND p.is_public = true
 )
 SELECT
   COALESCE((SELECT COUNT(*) FROM solved), 0)::int AS solved_count,
   COALESCE((SELECT SUM(score) FROM solved), 0)::int AS points,
-  COALESCE((SELECT COUNT(*) FROM submissions WHERE user_id = $1), 0)::int AS submissions_count`,
+  COALESCE((SELECT COUNT(*) FROM submissions s
+            WHERE s.user_id = $1 AND s.contest_id IS NULL
+              AND `+outsideActiveContest("s.problem_id", "$1")+`), 0)::int AS submissions_count`,
 		userID,
 	)
 
@@ -354,15 +358,18 @@ WHERE user_id = $1`, userID)
 	return err
 }
 
-func (s *Store) ListSubmissionsByUsername(ctx context.Context, username string, limit int) ([]Submission, error) {
+func (s *Store) ListSubmissionsByUsername(ctx context.Context, username string, viewerID int64, limit int) ([]Submission, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT s.id, s.user_id, s.problem_id, s.language_id, s.source_code, s.status,
-       s.score, s.max_time_ms, s.max_memory_kb, s.submitted_at, s.judged_at
+       s.score, s.max_time_ms, s.max_memory_kb, s.submitted_at, s.judged_at, s.contest_id, s.contest_problem_id
 FROM submissions s
 JOIN users u ON u.id = s.user_id
-WHERE lower(u.username) = lower($1)
+JOIN problems p ON p.id = s.problem_id
+WHERE lower(u.username) = lower($1) AND s.contest_id IS NULL
+  AND (p.is_public OR s.user_id = $2)
+  AND `+outsideActiveContest("s.problem_id", "$2")+`
 ORDER BY s.submitted_at DESC, s.id DESC
-LIMIT $2`, username, limit)
+LIMIT $3`, username, viewerID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +386,7 @@ LIMIT $2`, username, limit)
 	return submissions, rows.Err()
 }
 
-func (s *Store) ListSolvedProblemsByUsername(ctx context.Context, username string) ([]Problem, error) {
+func (s *Store) ListSolvedProblemsByUsername(ctx context.Context, username string, viewerID int64) ([]Problem, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT DISTINCT ON (p.id)
        p.id, p.title, p.slug, p.statement_markdown, p.constraints_text,
@@ -390,9 +397,11 @@ FROM submissions s
 JOIN users u ON u.id = s.user_id
 JOIN problems p ON p.id = s.problem_id
 WHERE lower(u.username) = lower($1)
+  AND s.contest_id IS NULL
+  AND `+outsideActiveContest("s.problem_id", "$2")+`
   AND s.status = 'AC'
   AND p.is_public = true
-ORDER BY p.id ASC, s.submitted_at ASC`, username)
+ORDER BY p.id ASC, s.submitted_at ASC`, username, viewerID)
 	if err != nil {
 		return nil, err
 	}

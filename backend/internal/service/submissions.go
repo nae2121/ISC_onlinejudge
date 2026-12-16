@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -50,9 +51,16 @@ func (s *SubmissionService) Submit(ctx context.Context, input CreateSubmissionIn
 		problemID = problem.ID
 	}
 
-	if _, err := s.store.GetProblemByID(ctx, problemID); err != nil {
-		return repository.Submission{}, err
-	}
+	input.ProblemID = problemID
+	return s.submit(ctx, input, sql.NullInt64{}, sql.NullInt64{})
+}
+
+func (s *SubmissionService) SubmitContest(ctx context.Context, input CreateSubmissionInput, contestID int64, task repository.ContestTask) (repository.Submission, error) {
+	input.ProblemID = task.ProblemID
+	return s.submit(ctx, input, sql.NullInt64{Int64: contestID, Valid: true}, sql.NullInt64{Int64: task.ID, Valid: true})
+}
+
+func (s *SubmissionService) submit(ctx context.Context, input CreateSubmissionInput, contestID, contestProblemID sql.NullInt64) (repository.Submission, error) {
 	lang, err := s.store.GetLanguageByID(ctx, input.LanguageID)
 	if err != nil {
 		return repository.Submission{}, err
@@ -67,16 +75,18 @@ func (s *SubmissionService) Submit(ctx context.Context, input CreateSubmissionIn
 	}
 
 	return s.store.CreateSubmissionWithJob(ctx, repository.CreateSubmissionParams{
-		UserID:     input.UserID,
-		ProblemID:  problemID,
-		LanguageID: input.LanguageID,
-		SourceCode: input.SourceCode,
-		Priority:   priority,
+		UserID:           input.UserID,
+		ProblemID:        input.ProblemID,
+		LanguageID:       input.LanguageID,
+		SourceCode:       input.SourceCode,
+		Priority:         priority,
+		ContestID:        contestID,
+		ContestProblemID: contestProblemID,
 	})
 }
 
-func (s *SubmissionService) Get(ctx context.Context, id int64) (SubmissionWithResults, error) {
-	submission, err := s.store.GetSubmissionByID(ctx, id)
+func (s *SubmissionService) Get(ctx context.Context, id, viewerID int64) (SubmissionWithResults, error) {
+	submission, err := s.store.GetOrdinarySubmission(ctx, id, viewerID)
 	if err != nil {
 		return SubmissionWithResults{}, err
 	}
@@ -100,9 +110,19 @@ func (s *SubmissionService) GetSubmissionHistory(ctx context.Context, id, userID
 	return entry, results, err
 }
 
-func (s *SubmissionService) ListVisibleSubmissionHistory(ctx context.Context, viewerID *int64, limit, offset int) ([]repository.SubmissionHistoryEntry, bool, error) {
+func (s *SubmissionService) ListVisibleSubmissionHistory(ctx context.Context, viewerID int64, includeOwn bool, limit, offset int) ([]repository.SubmissionHistoryEntry, bool, error) {
 	limit = submissionHistoryLimit(limit)
-	entries, err := s.store.ListVisibleSubmissionHistory(ctx, viewerID, limit+1, max(0, offset))
+	entries, err := s.store.ListVisibleSubmissionHistory(ctx, viewerID, includeOwn, limit+1, max(0, offset))
+	return submissionHistoryPage(entries, limit, err)
+}
+
+func (s *SubmissionService) ListContestSubmissionHistory(ctx context.Context, contestID, userID int64, label string, limit, offset int) ([]repository.SubmissionHistoryEntry, bool, error) {
+	limit = submissionHistoryLimit(limit)
+	entries, err := s.store.ListContestSubmissionHistory(ctx, contestID, userID, label, limit+1, max(0, offset))
+	return submissionHistoryPage(entries, limit, err)
+}
+
+func submissionHistoryPage(entries []repository.SubmissionHistoryEntry, limit int, err error) ([]repository.SubmissionHistoryEntry, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
@@ -112,8 +132,17 @@ func (s *SubmissionService) ListVisibleSubmissionHistory(ctx context.Context, vi
 	return entries, false, nil
 }
 
-func (s *SubmissionService) GetSharedSubmissionHistory(ctx context.Context, id int64) (repository.SubmissionHistoryEntry, []repository.SubmissionResult, error) {
-	entry, err := s.store.GetSharedSubmissionHistory(ctx, id)
+func (s *SubmissionService) GetContestSubmissionHistory(ctx context.Context, contestID, userID, id int64) (repository.SubmissionHistoryEntry, []repository.SubmissionResult, error) {
+	entry, err := s.store.GetContestSubmissionHistory(ctx, contestID, userID, id)
+	if err != nil {
+		return repository.SubmissionHistoryEntry{}, nil, err
+	}
+	results, err := s.submissionHistoryResults(ctx, entry)
+	return entry, results, err
+}
+
+func (s *SubmissionService) GetSharedSubmissionHistory(ctx context.Context, id, viewerID int64) (repository.SubmissionHistoryEntry, []repository.SubmissionResult, error) {
+	entry, err := s.store.GetSharedSubmissionHistory(ctx, id, viewerID)
 	if err != nil {
 		return repository.SubmissionHistoryEntry{}, nil, err
 	}

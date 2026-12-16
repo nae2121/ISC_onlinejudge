@@ -36,7 +36,8 @@ func main() {
 	submissionService := service.NewSubmissionService(store, cfg.DefaultPriority)
 	authService := service.NewAuthService(store, cfg.SessionTTL, cfg.RegistrationPin)
 	userService := service.NewUserService(store)
-	server := handler.NewServer(problemService, submissionService, authService, userService)
+	contestService := service.NewContestService(store)
+	server := handler.NewServer(problemService, submissionService, authService, userService, contestService)
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,

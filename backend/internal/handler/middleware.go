@@ -38,6 +38,23 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Server) withOptionalAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, err := sessionTokenFromRequest(r)
+		if err == nil {
+			user, err := s.auth.CurrentUser(r.Context(), token)
+			if err != nil && !errors.Is(err, service.ErrInvalidSession) {
+				writeError(w, http.StatusInternalServerError, "failed to verify session")
+				return
+			}
+			if err == nil {
+				r = r.WithContext(context.WithValue(r.Context(), currentUserContextKey{}, user))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) requireRoles(roles ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

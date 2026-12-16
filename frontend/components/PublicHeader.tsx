@@ -5,13 +5,14 @@ import {
   Home,
   LogIn,
   ShieldCheck,
+  Trophy,
   UserPlus,
   Users,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 
-type PublicNavKey = "home" | "members" | "terms" | "privacy" | "changelog";
+type PublicNavKey = "home" | "contests" | "members" | "terms" | "privacy" | "changelog";
 
 const navItems: Array<{
   href: string;
@@ -20,6 +21,7 @@ const navItems: Array<{
   label: string;
 }> = [
   { href: "/", icon: Home, key: "home", label: "Home" },
+  { href: "/contests", icon: Trophy, key: "contests", label: "Contests" },
   { href: "/members", icon: Users, key: "members", label: "Members" },
   { href: "/terms", icon: FileText, key: "terms", label: "Terms of Service" },
   { href: "/privacy", icon: ShieldCheck, key: "privacy", label: "Privacy Policy" },
