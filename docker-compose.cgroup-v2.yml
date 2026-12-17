@@ -1,0 +1,9 @@
+services:
+  server:
+    image: mrkushalsm/judge0:cgv2
+  workers:
+    image: mrkushalsm/judge0:cgv2
+    command: ["bash", "/usr/local/bin/start-workers.sh"]
+    cgroup: private
+    volumes:
+      - ./judge0/start-workers.sh:/usr/local/bin/start-workers.sh:ro

@@ -1,5 +1,7 @@
 # Judge0 1.13.1 / isolate と cgroup v1
 
+通常は `./scripts/compose.sh up -d` で Docker サーバーの cgroup を自動判定し、対応するイメージを起動できます。v2 環境でホストを v1 に変更する必要はありません。以下は、明示的にホストを v1 に変更する場合の手順です。
+
 Judge0 worker のログに次のようなエラーが出る場合、ホストが cgroup v2 で起動していて
 Judge0 1.13.1 の isolate が cgroup v1 の memory controller を見つけられていません。
 
@@ -40,8 +42,8 @@ sudo reboot
 
 ```sh
 stat -fc %T /sys/fs/cgroup/
-docker compose down
-docker compose up -d
+./scripts/compose.sh down
+./scripts/compose.sh --cgroup v1 up -d
 ```
 
 ## Fedora / RHEL 系

@@ -7,7 +7,7 @@ x-logging:
 
 services:
   server:
-    image: judge0/judge0:1.13.1
+    image: mrkushalsm/judge0:cgv2
     volumes:
       - ./judge0.conf:/judge0.conf:ro
     ports:
@@ -17,10 +17,12 @@ services:
     restart: always
 
   workers:
-    image: judge0/judge0:1.13.1
-    command: ["./scripts/workers"]
+    image: mrkushalsm/judge0:cgv2
+    command: ["bash", "/usr/local/bin/start-workers.sh"]
+    cgroup: private
     volumes:
       - ./judge0.conf:/judge0.conf:ro
+      - ./start-workers.sh:/usr/local/bin/start-workers.sh:ro
     privileged: true
     <<: *default-logging
     restart: always
